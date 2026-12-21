@@ -1,0 +1,2265 @@
+/* OpenBoard Web — client (Tailwind CSS, vanilla ES modules) */
+
+const $ = (sel, root = document) => root.querySelector(sel);
+
+const VIEWS = ['board', 'list', 'modules', 'labels'];
+const VIEW_LABELS = { board: 'Board', list: 'List', modules: 'Modules', labels: 'Labels' };
+const STATUS_ORDER = ['backlog', 'todo', 'doing', 'done'];
+const STATUS_HEX = { backlog: '#7c88a1', todo: 'var(--color-accent)', doing: '#d97706', done: '#1a9a6c' };
+const PRIORITY_LABELS = { urgent: 'Urgent', high: 'High', medium: 'Medium', low: 'Low', none: '' };
+const PRIORITY_OPTIONS = [['none', 'No priority'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['urgent', 'Urgent']];
+const COLOR_NAMES = {
+  indigo: '#3e63dd', blue: '#2563eb', sky: '#0284c7', cyan: '#0891b2', teal: '#0d9488',
+  green: '#16a34a', lime: '#65a30d', yellow: '#ca8a04', amber: '#d97706', orange: '#ea580c',
+  red: '#dc2626', rose: '#e11d48', pink: '#db2777', purple: '#7c3aed', violet: '#7c3aed',
+  slate: '#64748b', gray: '#64748b', grey: '#64748b', brown: '#92400e',
+};
+const PROJECT_SWATCHES = [
+  ['indigo', '#3e63dd'], ['blue', '#2563eb'], ['teal', '#0d9488'], ['green', '#16a34a'], ['orange', '#ea580c'],
+  ['rose', '#e11d48'], ['purple', '#7c3aed'], ['amber', '#d97706'], ['cyan', '#0891b2'], ['slate', '#64748b'],
+];
+const LABEL_SWATCHES = [
+  ['blue', '#2563eb'], ['indigo', '#3e63dd'], ['teal', '#0d9488'], ['green', '#16a34a'], ['orange', '#ea580c'],
+  ['amber', '#d97706'], ['red', '#dc2626'], ['rose', '#e11d48'], ['pink', '#db2777'], ['purple', '#7c3aed'], ['gray', '#64748b'],
+];
+
+const rootEl = document.documentElement;
+const authRoot = $('#auth-root');
+const appRoot = $('#app-root');
+const sidebar = $('#sidebar');
+const sidebarScrim = $('#sidebar-scrim');
+const panel = $('#panel');
+const scrim = $('#scrim');
+const modalRoot = $('#modal-root');
+const toastEl = $('#toast');
+const searchInput = $('#search-input');
+const viewEl = $('#view');
+const toolbar = $('#toolbar');
+const newTaskBtn = $('#new-task-btn');
+
+const state = {
+  user: null,
+  authMode: 'login',
+  authMessage: '',
+  data: null,
+  loadingBoard: false,
+  error: null,
+  offline: false,
+  lastSyncAt: null,
+  view: 'board',
+  projectId: null,
+  query: '',
+  labels: new Set(),
+  moduleId: null,
+  showArchived: false,
+  selectedTaskId: null,
+  panelOpen: false,
+  panelMode: 'view', // 'view' | 'edit' | 'create'
+  modal: null,
+  draggingId: null,
+  pendingProject: null,
+  pendingTask: null,
+};
+
+let pollTimer = null;
+let refreshInFlight = false;
+let toastTimer = null;
+let spinTimer = null;
+
+/* ------------------------------------------------------------------ */
+/* Utilities                                                          */
+/* ------------------------------------------------------------------ */
+
+function esc(value) {
+  return String(value ?? '').replace(/[&<>"']/g, (c) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+  }[c]));
+}
+
+function icon(name, extra = '') {
+  return `<svg class="icon ${extra}" aria-hidden="true"><use href="#i-${name}"></use></svg>`;
+}
+
+function plural(n, word) {
+  return n === 1 ? word : `${word}s`;
+}
+
+function cap(s) {
+  const str = String(s || '');
+  return str.charAt(0).toUpperCase() + str.slice(1);
+}
+
+function hexToRgb(hex) {
+  let h = String(hex || '').replace('#', '');
+  if (h.length === 3) h = h.split('').map((c) => c + c).join('');
+  const n = parseInt(h, 16);
+  if (Number.isNaN(n)) return [62, 99, 221];
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+function mixHex(a, b, weightA) {
+  const ca = hexToRgb(a);
+  const cb = hexToRgb(b);
+  const c = ca.map((v, i) => Math.round(v * weightA + cb[i] * (1 - weightA)));
+  return `#${c.map((v) => Math.max(0, Math.min(255, v)).toString(16).padStart(2, '0')).join('')}`;
+}
+
+function colorHex(color, fallback = '#64748b') {
+  const c = String(color || '').trim();
+  if (/^#[0-9a-f]{3,8}$/i.test(c)) return c;
+  return COLOR_NAMES[c.toLowerCase()] || fallback;
+}
+
+function labelColor(label) {
+  return colorHex(label && label.color, '#2563eb');
+}
+
+function projectAccent(project) {
+  const hexes = String(project.themeColors || '').match(/#[0-9a-fA-F]{6}\b/g);
+  if (hexes && hexes.length) return hexes[0];
+  if (/^#[0-9a-fA-F]{6}$/.test(project.color || '')) return project.color;
+  return colorHex(project.color, '#3e63dd');
+}
+
+function applyAccent() {
+  const project = getProject();
+  const accent = project ? projectAccent(project) : '#3e63dd';
+  rootEl.style.setProperty('--color-accent', accent);
+  rootEl.style.setProperty('--color-accent-ink', mixHex(accent, '#0b1130', 0.7));
+  rootEl.style.setProperty('--color-accent-soft', mixHex(accent, '#ffffff', 0.12));
+}
+
+const dateFmt = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+const dateTimeFmt = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' });
+
+function formatDate(ms) {
+  return ms ? dateFmt.format(new Date(ms)) : '—';
+}
+
+function formatDateTime(ms) {
+  return ms ? dateTimeFmt.format(new Date(ms)) : '';
+}
+
+function formatDue(value) {
+  if (!value) return '—';
+  const d = new Date(`${value}T00:00:00`);
+  return Number.isNaN(d.getTime()) ? value : dateFmt.format(d);
+}
+
+function relTime(ts) {
+  const seconds = Math.max(0, Math.round((Date.now() - ts) / 1000));
+  if (seconds < 5) return 'just now';
+  if (seconds < 60) return `${seconds}s ago`;
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) return `${minutes}m ago`;
+  return `${Math.round(minutes / 60)}h ago`;
+}
+
+/* ------------------------------------------------------------------ */
+/* Derived data                                                       */
+/* ------------------------------------------------------------------ */
+
+function getProject() {
+  if (!state.data) return null;
+  return state.data.projects.find((p) => p.id === state.projectId) || state.data.projects[0] || null;
+}
+
+function findTaskById(taskId) {
+  if (!state.data) return null;
+  for (const p of state.data.projects) {
+    const task = p.tasks.find((t) => t.id === taskId);
+    if (task) return { task, project: p };
+  }
+  return null;
+}
+
+function findTaskByDisplayId(displayId) {
+  if (!state.data) return null;
+  for (const p of state.data.projects) {
+    const task = p.tasks.find((t) => t.displayId === displayId);
+    if (task) return { task, project: p };
+  }
+  return null;
+}
+
+function getSelectedTask() {
+  if (!state.selectedTaskId || !state.data) return null;
+  const project = getProject();
+  if (!project) return null;
+  return project.tasks.find((t) => t.id === state.selectedTaskId) || null;
+}
+
+function activeTasks(project) {
+  return project.tasks.filter((t) => !t.archivedAt);
+}
+
+function laneFor(project, task) {
+  return project.lanes.find((l) => l.id === task.laneId) || project.lanes.find((l) => l.status === task.status) || null;
+}
+
+function statusLabel(project, status) {
+  const lane = project.lanes.find((l) => l.status === status);
+  return lane ? lane.name : cap(status);
+}
+
+function matchesQuery(task, rawQuery) {
+  const terms = String(rawQuery || '').toLowerCase().split(/\s+/).filter(Boolean);
+  if (!terms.length) return true;
+  const hay = [
+    task.displayId, task.title, task.notes, task.moduleName || '', task.priority,
+    ...task.labels.map((l) => l.name),
+  ].join(' ').toLowerCase();
+  return terms.every((term) => hay.includes(term));
+}
+
+function filtersActive() {
+  return Boolean(state.query.trim() || state.labels.size || state.moduleId);
+}
+
+function searchTasks(project) {
+  return activeTasks(project).filter((t) => matchesQuery(t, state.query));
+}
+
+function scopeTasks(project) {
+  return project.tasks.filter((t) => (state.showArchived ? Boolean(t.archivedAt) : !t.archivedAt));
+}
+
+function visibleTasks(project) {
+  const labelIds = [...state.labels];
+  return scopeTasks(project).filter((t) => {
+    if (!matchesQuery(t, state.query)) return false;
+    if (labelIds.length && !labelIds.every((id) => t.labels.some((l) => l.id === id))) return false;
+    if (state.moduleId && t.moduleId !== state.moduleId) return false;
+    return true;
+  });
+}
+
+/* ------------------------------------------------------------------ */
+/* Markdown (escape first, then format)                               */
+/* ------------------------------------------------------------------ */
+
+function inlineMd(text) {
+  let s = esc(text);
+  const codes = [];
+  s = s.replace(/`([^`]+)`/g, (_, c) => {
+    codes.push(c);
+    return `\u0000${codes.length - 1}\u0000`;
+  });
+  s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+  s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+  s = s.replace(/__([^_]+)__/g, '<strong>$1</strong>');
+  s = s.replace(/(^|[^*])\*([^*\n]+)\*(?!\*)/g, '$1<em>$2</em>');
+  s = s.replace(/~~([^~]+)~~/g, '<del>$1</del>');
+  s = s.replace(/\u0000(\d+)\u0000/g, (_, i) => `<code>${codes[Number(i)]}</code>`);
+  return s;
+}
+
+function renderMarkdown(md) {
+  const lines = String(md || '').replace(/\r\n?/g, '\n').split('\n');
+  const out = [];
+  let para = [];
+  let i = 0;
+  const flush = () => {
+    if (para.length) {
+      out.push(`<p>${para.map(inlineMd).join('<br>')}</p>`);
+      para = [];
+    }
+  };
+
+  while (i < lines.length) {
+    const line = lines[i];
+    const trimmed = line.trim();
+
+    if (/^```/.test(trimmed)) {
+      flush();
+      const lang = trimmed.slice(3).trim();
+      const code = [];
+      i += 1;
+      while (i < lines.length && !/^```/.test(lines[i].trim())) {
+        code.push(lines[i]);
+        i += 1;
+      }
+      i += 1;
+      out.push(`<pre><code${lang ? ` class="lang-${esc(lang)}"` : ''}>${esc(code.join('\n'))}</code></pre>`);
+      continue;
+    }
+    if (!trimmed) {
+      flush();
+      i += 1;
+      continue;
+    }
+    const heading = line.match(/^(#{1,4})\s+(.*)$/);
+    if (heading) {
+      flush();
+      const level = heading[1].length;
+      out.push(`<h${level}>${inlineMd(heading[2])}</h${level}>`);
+      i += 1;
+      continue;
+    }
+    if (/^\s*([-*_])\1{2,}\s*$/.test(line)) {
+      flush();
+      out.push('<hr>');
+      i += 1;
+      continue;
+    }
+    if (/^\s*[-*+]\s+/.test(line)) {
+      flush();
+      const items = [];
+      while (i < lines.length && /^\s*[-*+]\s+/.test(lines[i])) {
+        items.push(`<li>${inlineMd(lines[i].replace(/^\s*[-*+]\s+/, ''))}</li>`);
+        i += 1;
+      }
+      out.push(`<ul>${items.join('')}</ul>`);
+      continue;
+    }
+    if (/^\s*\d+[.)]\s+/.test(line)) {
+      flush();
+      const items = [];
+      while (i < lines.length && /^\s*\d+[.)]\s+/.test(lines[i])) {
+        items.push(`<li>${inlineMd(lines[i].replace(/^\s*\d+[.)]\s+/, ''))}</li>`);
+        i += 1;
+      }
+      out.push(`<ol>${items.join('')}</ol>`);
+      continue;
+    }
+    if (/^\s*>\s?/.test(line)) {
+      flush();
+      const quote = [];
+      while (i < lines.length && /^\s*>\s?/.test(lines[i])) {
+        quote.push(lines[i].replace(/^\s*>\s?/, '').trim());
+        i += 1;
+      }
+      out.push(`<blockquote>${inlineMd(quote.join(' '))}</blockquote>`);
+      continue;
+    }
+    para.push(trimmed);
+    i += 1;
+  }
+  flush();
+  return out.join('\n');
+}
+
+function plainText(md) {
+  return String(md || '')
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/[`*_>#]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function excerptFromNotes(notes) {
+  const firstPara = String(notes || '').split(/\n\s*\n/).map((s) => s.trim()).find(Boolean) || '';
+  const text = plainText(firstPara);
+  return text.length > 140 ? `${text.slice(0, 140).trimEnd()}…` : text;
+}
+
+/* ------------------------------------------------------------------ */
+/* HTML fragments                                                     */
+/* ------------------------------------------------------------------ */
+
+function prioHtml(priority) {
+  const p = priority || 'none';
+  if (p === 'none' || !PRIORITY_LABELS[p]) return '';
+  return `<span class="prio prio-${esc(p)}">${esc(PRIORITY_LABELS[p])}</span>`;
+}
+
+function labelChipHtml(label) {
+  return `<span class="chip chip-label" style="--lab:${labelColor(label)}">${esc(label.name)}</span>`;
+}
+
+function moduleChipHtml(name) {
+  return `<span class="chip chip-module">${icon('modules')}${esc(name)}</span>`;
+}
+
+function statusPill(project, task) {
+  const lane = laneFor(project, task);
+  const status = (lane && lane.status) || task.status || 'todo';
+  return `<span class="status-pill status-${esc(status)}">${esc((lane && lane.name) || cap(status))}</span>`;
+}
+
+function swatchesHtml(name, swatches, selected) {
+  return `<div class="flex flex-wrap items-center gap-2" role="radiogroup" aria-label="Color">${swatches.map(([key, hex]) => `
+    <label class="relative block cursor-pointer" title="${esc(cap(key))}">
+      <input type="radio" name="${esc(name)}" value="${esc(key)}" class="peer sr-only"${key === selected ? ' checked' : ''}>
+      <span class="block h-7 w-7 rounded-full ring-offset-2 ring-offset-white transition peer-checked:ring-2 peer-checked:ring-ink peer-focus-visible:ring-2 peer-focus-visible:ring-accent" style="background:${hex}"></span>
+      <span class="sr-only">${esc(cap(key))}</span>
+    </label>`).join('')}</div>`;
+}
+
+function emptyHtml({ iconName = 'empty', title, text, action = null, actionLabel = '', actionIcon = 'arrow-right', tone = 'normal', wide = false }) {
+  const toneClass = tone === 'error' ? 'bg-red-50 text-red-600' : 'bg-accent-soft text-accent';
+  const button = action
+    ? `<button type="button" class="btn btn-primary btn-sm mt-4" data-action="${esc(action)}">${icon(actionIcon)}${esc(actionLabel)}</button>`
+    : '';
+  return `<div class="flex flex-col items-center justify-center rounded-xl border border-dashed border-line-strong bg-white/55 px-5 py-9 text-center ${wide ? 'w-full' : ''}">
+    <span class="mb-3 grid h-11 w-11 place-items-center rounded-xl ${toneClass}">${icon(iconName, 'h-5 w-5')}</span>
+    <h2 class="font-display text-[17px] font-semibold tracking-[-0.015em] text-ink">${esc(title)}</h2>
+    <p class="mt-1.5 max-w-[46ch] text-xs leading-relaxed text-muted">${text}</p>
+    ${button}
+  </div>`;
+}
+
+function loadingHtml() {
+  const lane = (count) => `<div class="flex h-full w-[86vw] max-w-[320px] shrink-0 flex-col rounded-xl border border-[#dce2f0] bg-[#e9edf7] p-1.5 sm:w-[252px] lg:w-auto lg:min-w-[190px] lg:flex-1">
+    <div class="sk mx-1 mb-2 mt-1 h-2.5 w-24"></div>
+    ${Array.from({ length: count }, () => `<div class="mb-1.5 rounded-[10px] border border-line/70 bg-white p-2.5"><div class="sk mb-2 h-2 w-10"></div><div class="sk mb-1.5 h-2.5 w-11/12"></div><div class="sk mb-2 h-2 w-3/5"></div><div class="sk h-4 w-14"></div></div>`).join('')}
+  </div>`;
+  return `<div class="flex h-full gap-2 overflow-hidden p-0.5" aria-hidden="true">${[3, 2, 2, 1].map(lane).join('')}</div>`;
+}
+
+/* ------------------------------------------------------------------ */
+/* Auth                                                               */
+/* ------------------------------------------------------------------ */
+
+function renderAuth() {
+  const signup = state.authMode === 'signup';
+  appRoot.classList.add('hidden');
+  authRoot.classList.remove('hidden');
+
+  authRoot.innerHTML = `
+    <div class="grid min-h-full lg:grid-cols-[1.05fr_0.95fr]">
+      <section class="sidebar-bg grain relative hidden overflow-hidden p-10 text-white lg:flex lg:flex-col xl:p-14">
+        <div class="relative z-10 flex items-center gap-3">
+          <span class="grid h-9 w-9 place-items-center rounded-xl bg-gradient-to-br from-accent to-accent-ink text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.35),0_8px_18px_-8px_rgba(0,0,0,0.6)]">${icon('logo', 'h-5 w-5')}</span>
+          <span class="flex flex-col leading-tight"><span class="text-base font-bold tracking-[-0.015em]">OpenBoard</span><span class="text-[11px] text-sidebar-muted">Web board</span></span>
+        </div>
+
+        <div class="relative z-10 my-auto max-w-[440px] py-10">
+          <h1 class="font-display text-[40px] font-bold leading-[1.06] tracking-[-0.03em]">Plans in their place.<br><span class="text-white/40">Clutter out of it.</span></h1>
+          <p class="mt-4 max-w-[40ch] text-[13.5px] leading-relaxed text-white/65">A calm, fast project board for you and your team — with a space for every project and the colors to tell them apart.</p>
+
+          <div class="mt-8 rounded-2xl border border-white/10 bg-white/[0.055] p-3 shadow-[0_30px_60px_-30px_rgba(0,0,0,0.7)] backdrop-blur-sm" aria-hidden="true">
+            <div class="grid grid-cols-3 gap-2.5">
+              <div class="rounded-lg bg-white/[0.05] p-1.5">
+                <div class="flex items-center gap-1.5 px-0.5 pb-1.5"><span class="h-1.5 w-1.5 rounded-full bg-indigo-400"></span><span class="text-[10px] font-semibold text-white/70">To Do</span><span class="ml-auto rounded-full bg-white/10 px-1.5 text-[9px] text-white/50">2</span></div>
+                <div class="space-y-1.5">
+                  <div class="rounded-md border border-white/10 bg-[#f7f9ff] p-2 text-ink shadow"><div class="flex items-center justify-between gap-1"><span class="font-mono text-[8.5px] font-semibold text-muted">KAN-5</span><span class="rounded bg-orange-100 px-1 py-px text-[8px] font-bold text-orange-800">High</span></div><p class="mt-1 text-[10px] font-semibold leading-snug">Common App essay prompts pillar</p><span class="mt-1.5 inline-block rounded bg-blue-100 px-1.5 py-px text-[8px] font-semibold text-blue-700">Blog</span></div>
+                  <div class="rounded-md border border-white/10 bg-[#f7f9ff] p-2 text-ink shadow"><div class="flex items-center justify-between gap-1"><span class="font-mono text-[8.5px] font-semibold text-muted">KAN-4</span><span class="rounded bg-blue-100 px-1 py-px text-[8px] font-bold text-blue-800">Medium</span></div><p class="mt-1 text-[10px] font-semibold leading-snug">Early Action vs Early Decision guide</p></div>
+                </div>
+              </div>
+              <div class="rounded-lg bg-white/[0.05] p-1.5">
+                <div class="flex items-center gap-1.5 px-0.5 pb-1.5"><span class="h-1.5 w-1.5 rounded-full bg-amber-400"></span><span class="text-[10px] font-semibold text-white/70">In Progress</span><span class="ml-auto rounded-full bg-white/10 px-1.5 text-[9px] text-white/50">1</span></div>
+                <div class="rounded-md border border-white/10 bg-[#f7f9ff] p-2 text-ink shadow"><div class="flex items-center justify-between gap-1"><span class="font-mono text-[8.5px] font-semibold text-muted">KAN-3</span><span class="rounded bg-orange-100 px-1 py-px text-[8px] font-bold text-orange-800">High</span></div><p class="mt-1 text-[10px] font-semibold leading-snug">Why Us essay guide &amp; examples</p><span class="mt-1.5 inline-block rounded bg-blue-100 px-1.5 py-px text-[8px] font-semibold text-blue-700">Blog</span></div>
+              </div>
+              <div class="rounded-lg bg-white/[0.05] p-1.5">
+                <div class="flex items-center gap-1.5 px-0.5 pb-1.5"><span class="h-1.5 w-1.5 rounded-full bg-emerald-400"></span><span class="text-[10px] font-semibold text-white/70">Done</span><span class="ml-auto rounded-full bg-white/10 px-1.5 text-[9px] text-white/50">1</span></div>
+                <div class="rounded-md border border-white/10 bg-[#f7f9ff] p-2 text-ink opacity-80 shadow"><div class="flex items-center gap-1"><span class="grid h-3 w-3 place-items-center rounded-full bg-emerald-100 text-emerald-700">${icon('check', 'h-2 w-2')}</span><span class="font-mono text-[8.5px] font-semibold text-muted">KAN-2</span></div><p class="mt-1 text-[10px] font-semibold leading-snug line-through decoration-muted/50">College resume template post</p></div>
+              </div>
+            </div>
+          </div>
+
+          <ul class="mt-8 space-y-2 text-[13px] text-white/70">
+            <li class="flex items-center gap-2.5"><span class="h-1.5 w-1.5 rounded-full bg-white/35"></span>Drag cards across lanes on desktop</li>
+            <li class="flex items-center gap-2.5"><span class="h-1.5 w-1.5 rounded-full bg-white/35"></span>Search tasks, notes, and keywords with &#8984;K</li>
+            <li class="flex items-center gap-2.5"><span class="h-1.5 w-1.5 rounded-full bg-white/35"></span>History on every task, live sync across devices</li>
+            <li class="flex items-center gap-2.5"><span class="h-1.5 w-1.5 rounded-full bg-white/35"></span>Fast on phone, tablet, and desktop</li>
+          </ul>
+        </div>
+
+        <p class="relative z-10 text-[11px] text-white/40">OpenBoard Web &middot; Private boards, one account each</p>
+      </section>
+
+      <section class="flex items-center justify-center px-5 py-10 sm:px-8">
+        <div class="w-full max-w-[352px]">
+          <div class="mb-8 flex items-center gap-2.5 lg:hidden">
+            <span class="grid h-9 w-9 place-items-center rounded-xl bg-gradient-to-br from-accent to-accent-ink text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.35)]">${icon('logo', 'h-5 w-5')}</span>
+            <span class="text-base font-bold tracking-[-0.015em] text-ink">OpenBoard Web</span>
+          </div>
+
+          <h2 id="auth-title" class="font-display text-[26px] font-bold tracking-[-0.025em] text-ink">${signup ? 'Create your account' : 'Welcome back'}</h2>
+          <p class="mt-1.5 text-[13px] text-muted">${signup ? 'Start with a ready-made board in seconds.' : 'Sign in to open your boards.'}</p>
+
+          <div id="auth-error" class="mt-4 hidden rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium leading-relaxed text-red-700" role="alert"></div>
+
+          <form id="auth-form" class="mt-5 space-y-3.5" novalidate>
+            <div class="${signup ? '' : 'hidden'}">
+              <label class="field-label" for="auth-name">Name <span class="font-normal text-muted/70">(optional)</span></label>
+              <div class="relative">
+                <span class="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted">${icon('user', 'h-4 w-4')}</span>
+                <input id="auth-name" name="name" type="text" class="field h-10 pl-8" placeholder="Alex Rivera" maxlength="80" autocomplete="name">
+              </div>
+            </div>
+            <div>
+              <label class="field-label" for="auth-email">Email</label>
+              <div class="relative">
+                <span class="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted">${icon('mail', 'h-4 w-4')}</span>
+                <input id="auth-email" name="email" type="email" class="field h-10 pl-8" placeholder="you@example.com" maxlength="254" autocomplete="email" required>
+              </div>
+            </div>
+            <div>
+              <label class="field-label" for="auth-password">Password</label>
+              <div class="relative">
+                <span class="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted">${icon('lock', 'h-4 w-4')}</span>
+                <input id="auth-password" name="password" type="password" class="field h-10 px-9" placeholder="${signup ? 'At least 8 characters' : 'Your password'}" maxlength="200" autocomplete="${signup ? 'new-password' : 'current-password'}" minlength="8" required>
+                <button id="toggle-password" type="button" class="icon-btn absolute right-1 top-1/2 h-8 w-8 -translate-y-1/2" aria-label="Show password" aria-pressed="false">${icon('eye')}</button>
+              </div>
+              ${signup ? '<p class="mt-1.5 text-[11px] text-muted">Use 8 characters or more.</p>' : ''}
+            </div>
+            <button id="auth-submit" type="submit" class="btn btn-primary h-10 w-full">${signup ? 'Create account' : 'Sign in'}${icon('arrow-right')}</button>
+          </form>
+
+          <p class="mt-5 text-center text-xs text-muted">${signup ? 'Already have an account?' : 'New to OpenBoard Web?'} <button id="auth-switch" type="button" class="font-semibold text-accent-ink hover:underline">${signup ? 'Sign in' : 'Create an account'}</button></p>
+          <p class="mt-8 text-center text-[11px] leading-relaxed text-muted/80">Your boards are private to your account.</p>
+        </div>
+      </section>
+    </div>`;
+
+  if (state.authMessage) showAuthError(state.authMessage);
+
+  const passwordInput = $('#auth-password');
+  const toggle = $('#toggle-password');
+  if (toggle && passwordInput) {
+    toggle.addEventListener('click', () => {
+      const show = passwordInput.type === 'password';
+      passwordInput.type = show ? 'text' : 'password';
+      toggle.setAttribute('aria-pressed', String(show));
+      toggle.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+      toggle.innerHTML = icon(show ? 'eye-off' : 'eye');
+      passwordInput.focus({ preventScroll: true });
+    });
+  }
+
+  const switchBtn = $('#auth-switch');
+  if (switchBtn) {
+    switchBtn.addEventListener('click', () => {
+      state.authMode = signup ? 'login' : 'signup';
+      state.authMessage = '';
+      renderAuth();
+    });
+  }
+
+  const form = $('#auth-form');
+  if (form) form.addEventListener('submit', handleAuthSubmit);
+
+  const focusTarget = signup ? $('#auth-name') || $('#auth-email') : $('#auth-email');
+  if (focusTarget) focusTarget.focus({ preventScroll: true });
+}
+
+function showAuthError(message) {
+  state.authMessage = message || '';
+  const box = $('#auth-error');
+  if (!box) return;
+  if (message) {
+    box.textContent = message;
+    box.classList.remove('hidden');
+  } else {
+    box.classList.add('hidden');
+    box.textContent = '';
+  }
+}
+
+async function handleAuthSubmit(event) {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const signup = state.authMode === 'signup';
+  const name = (form.querySelector('#auth-name')?.value || '').trim();
+  const email = (form.querySelector('#auth-email')?.value || '').trim();
+  const password = form.querySelector('#auth-password')?.value || '';
+  const submit = $('#auth-submit');
+
+  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
+    showAuthError('Enter a valid email address.');
+    form.querySelector('#auth-email')?.focus();
+    return;
+  }
+  if (signup && password.length < 8) {
+    showAuthError('Password must be at least 8 characters.');
+    form.querySelector('#auth-password')?.focus();
+    return;
+  }
+  if (!signup && !password) {
+    showAuthError('Enter your password.');
+    form.querySelector('#auth-password')?.focus();
+    return;
+  }
+
+  showAuthError('');
+  if (submit) {
+    submit.disabled = true;
+    submit.textContent = signup ? 'Creating account…' : 'Signing in…';
+  }
+
+  try {
+    const body = signup ? { name, email, password } : { email, password };
+    const res = await api(signup ? '/api/auth/signup' : '/api/auth/login', { method: 'POST', body });
+    state.user = res.user;
+    state.authMessage = '';
+    await enterApp();
+  } catch (err) {
+    showAuthError(err.message || 'Something went wrong. Please try again.');
+    if (submit) {
+      submit.disabled = false;
+      submit.innerHTML = `${signup ? 'Create account' : 'Sign in'}${icon('arrow-right')}`;
+    }
+  }
+}
+
+function showAuth(mode = 'login', message = '') {
+  state.user = null;
+  state.data = null;
+  state.loadingBoard = false;
+  state.authMode = mode;
+  state.authMessage = message;
+  stopPolling();
+  closeModal();
+  closeSidebar();
+  hidePanelInstant();
+  renderAuth();
+}
+
+function sessionExpired() {
+  if (!state.user) return;
+  state.user = null;
+  state.data = null;
+  stopPolling();
+  closeModal();
+  closeSidebar();
+  hidePanelInstant();
+  history.replaceState(null, '', `${location.pathname}${location.search}#/login`);
+  state.authMode = 'login';
+  state.authMessage = 'Your session has expired. Please sign in again.';
+  renderAuth();
+}
+
+/* ------------------------------------------------------------------ */
+/* API                                                                */
+/* ------------------------------------------------------------------ */
+
+async function api(path, { method = 'GET', body } = {}) {
+  let res;
+  try {
+    res = await fetch(path, {
+      method,
+      credentials: 'same-origin',
+      cache: 'no-store',
+      headers: { Accept: 'application/json', ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+  } catch {
+    const err = new Error('Network error — check your connection and try again.');
+    err.network = true;
+    throw err;
+  }
+  let data = null;
+  try {
+    data = await res.json();
+  } catch {
+    data = null;
+  }
+  if (!res.ok) {
+    const err = new Error((data && data.error) || `Request failed (${res.status})`);
+    err.status = res.status;
+    throw err;
+  }
+  return data;
+}
+
+async function authedApi(path, options) {
+  try {
+    return await api(path, options);
+  } catch (err) {
+    if (err.status === 401) sessionExpired();
+    throw err;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Sidebar / header / toolbar                                         */
+/* ------------------------------------------------------------------ */
+
+function renderSidebar() {
+  const projects = state.data ? state.data.projects : [];
+  const project = getProject();
+
+  let sw = `<div class="flex items-center justify-between px-1.5 pb-1 pt-1">
+    <span class="text-[10px] font-semibold uppercase tracking-[0.09em] text-sidebar-muted/75">Spaces</span>
+    <button type="button" class="grid h-5 w-5 place-items-center rounded-md text-sidebar-muted transition hover:bg-white/10 hover:text-white" data-action="new-space" aria-label="New space" title="New space">${icon('plus', 'h-3.5 w-3.5')}</button>
+  </div>`;
+
+  if (!state.data) {
+    sw += `<div class="space-y-1.5 px-1 py-1"><div class="sk h-8 w-full opacity-20"></div><div class="sk h-8 w-full opacity-10"></div></div>`;
+  } else if (!projects.length) {
+    sw += `<p class="px-1.5 py-2 text-[11px] leading-relaxed text-sidebar-muted">No spaces yet. Create one to get started.</p>`;
+  } else {
+    sw += projects.map((p) => {
+      const active = p.id === state.projectId;
+      const tile = p.icon === 'folder' ? icon('folder', 'h-4 w-4') : esc((Array.from(String(p.name || '?'))[0] || '?').toUpperCase());
+      const count = activeTasks(p).length;
+      return `<button type="button" class="project-btn${active ? ' is-active' : ''}" data-action="project" data-project-id="${esc(p.id)}" aria-pressed="${active}" style="--pc:${projectAccent(p)}" title="${esc(p.name)}">
+        <span class="project-tile">${tile}</span>
+        <span class="min-w-0 flex-1">
+          <span class="block truncate text-[13px] font-semibold leading-tight">${esc(p.name)}</span>
+          <span class="mt-0.5 block truncate font-mono text-[10px] text-sidebar-muted">${esc(p.key)} &middot; ${count} ${plural(count, 'task')}</span>
+        </span>
+        ${active ? icon('check', 'h-3.5 w-3.5 text-white/70') : ''}
+      </button>`;
+    }).join('');
+  }
+  $('#project-switcher').innerHTML = sw;
+
+  const openCount = project ? activeTasks(project).filter((t) => t.status !== 'done').length : 0;
+  const items = [
+    { view: 'board', label: 'Board', icon: 'board', count: openCount },
+    { view: 'modules', label: 'Modules', icon: 'modules', count: project ? project.modules.length : 0 },
+    { view: 'labels', label: 'Labels', icon: 'labels', count: project ? project.labels.length : 0 },
+  ];
+  $('#nav').innerHTML = items.map((it) => {
+    const active = state.view === it.view || (it.view === 'board' && state.view === 'list');
+    return `<button type="button" class="nav-item${active ? ' is-active' : ''}" data-action="view" data-view="${it.view}" title="${it.label}"${active ? ' aria-current="page"' : ''}>
+      ${icon(it.icon, 'nav-icon h-4 w-4')}
+      <span class="flex-1">${it.label}</span>
+      <span class="nav-count">${it.count}</span>
+    </button>`;
+  }).join('');
+
+  const u = state.user;
+  if (u) {
+    const display = u.name || u.email.split('@')[0];
+    const initials = (u.name ? u.name.trim().split(/\s+/).map((w) => w[0]).slice(0, 2).join('') : u.email.slice(0, 2)).toUpperCase();
+    $('#account').innerHTML = `
+      <span class="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-white/10 text-[10.5px] font-semibold text-white" aria-hidden="true">${esc(initials)}</span>
+      <span class="min-w-0 flex-1">
+        <span class="block truncate text-xs font-semibold text-white/90">${esc(display)}</span>
+        <span class="block truncate text-[10.5px] text-sidebar-muted">${esc(u.email)}</span>
+      </span>
+      <button type="button" class="icon-btn icon-btn-dark -my-1 h-7 w-7" data-action="logout" aria-label="Sign out" title="Sign out">${icon('logout')}</button>`;
+  } else {
+    $('#account').innerHTML = '';
+  }
+
+  updateSyncUI();
+}
+
+function renderHeader() {
+  const project = getProject();
+  const task = state.panelOpen && state.panelMode === 'view' ? getSelectedTask() : null;
+  const viewName = VIEW_LABELS[state.view];
+
+  const crumbs = $('#crumbs');
+  if (project) {
+    crumbs.innerHTML = `
+      <button type="button" class="max-w-[110px] truncate rounded px-1 py-0.5 -mx-1 transition hover:text-ink sm:max-w-[200px]" data-action="view" data-view="board" title="${esc(project.name)}">${esc(project.name)}</button>
+      <span class="text-line-strong" aria-hidden="true">/</span>
+      <span class="font-semibold text-ink">${esc(viewName)}</span>
+      ${task ? `<span class="hidden text-line-strong sm:inline" aria-hidden="true">/</span><span class="task-id hidden text-ink sm:inline">${esc(task.displayId)}</span>` : ''}`;
+  } else {
+    crumbs.innerHTML = `<span class="font-semibold text-ink">OpenBoard Web</span>`;
+  }
+
+  $('#page-title').textContent = project ? `${viewName} — ${project.name}` : 'OpenBoard Web';
+  document.title = project ? `${viewName} · ${project.name} — OpenBoard Web` : 'OpenBoard Web';
+  newTaskBtn.disabled = !project || state.panelMode === 'edit' || state.panelMode === 'create';
+}
+
+function renderToolbar() {
+  const project = getProject();
+  if (!project || !state.data) {
+    toolbar.classList.add('hidden');
+    toolbar.innerHTML = '';
+    return;
+  }
+  toolbar.classList.remove('hidden');
+
+  if (state.view === 'modules' || state.view === 'labels') {
+    const isModules = state.view === 'modules';
+    const count = isModules ? project.modules.length : project.labels.length;
+    const total = activeTasks(project).length;
+    const matching = searchTasks(project).length;
+    const q = state.query.trim();
+    const meta = q ? `${matching} of ${total} ${plural(total, 'task')} match` : `${count} ${plural(count, isModules ? 'module' : 'label')}`;
+    toolbar.innerHTML = `
+      <span class="text-[11.5px] text-muted tabular-nums">${meta}</span>
+      <button type="button" class="btn btn-primary btn-sm ml-auto" data-action="${isModules ? 'new-module' : 'new-label'}">${icon('plus')}${isModules ? 'New module' : 'New label'}</button>`;
+    return;
+  }
+
+  const scope = scopeTasks(project);
+  const visible = visibleTasks(project);
+  const archivedCount = project.tasks.filter((t) => t.archivedAt).length;
+  const filtering = filtersActive();
+  const parts = [];
+
+  for (const label of project.labels) {
+    const count = scope.filter((t) => t.labels.some((l) => l.id === label.id)).length;
+    const pressed = state.labels.has(label.id);
+    parts.push(`<button type="button" class="filter-chip" data-action="toggle-label" data-label-id="${esc(label.id)}" aria-pressed="${pressed}">
+      <span class="h-1.5 w-1.5 rounded-full" style="background:${labelColor(label)}" aria-hidden="true"></span>${esc(label.name)}<span class="chip-count">${count}</span>
+    </button>`);
+  }
+
+  if (project.modules.length) {
+    const opts = project.modules.map((m) => {
+      const count = scope.filter((t) => t.moduleId === m.id).length;
+      return `<option value="${esc(m.id)}"${state.moduleId === m.id ? ' selected' : ''}>${esc(m.name)} (${count})</option>`;
+    }).join('');
+    parts.push(`<span class="relative inline-flex items-center">
+      <select id="module-select" aria-label="Filter by module" class="h-7 cursor-pointer appearance-none rounded-full border ${state.moduleId ? 'border-accent/45 bg-accent/10 text-accent-ink' : 'border-line bg-white/75 text-ink-2 hover:border-line-strong'} pl-2.5 pr-7 text-[11.5px] font-semibold outline-none transition focus:border-accent focus:ring-2 focus:ring-accent/15">
+        <option value="">All modules</option>${opts}
+      </select>
+      <span class="pointer-events-none absolute right-2 text-muted">${icon('chevron', 'h-3 w-3')}</span>
+    </span>`);
+  }
+
+  if (archivedCount > 0 || state.showArchived) {
+    parts.push(`<button type="button" class="filter-chip" data-action="toggle-archived" aria-pressed="${state.showArchived}" title="Show archived tasks">
+      ${icon('archive', 'h-3.5 w-3.5')}<span>Archived</span><span class="chip-count">${archivedCount}</span>
+    </button>`);
+  }
+
+  if (filtering) {
+    parts.push(`<button type="button" class="inline-flex h-7 items-center gap-1 rounded-full px-2 text-[11.5px] font-semibold text-muted transition hover:bg-ink/5 hover:text-ink" data-action="clear-filters">${icon('close', 'h-3 w-3')}Clear</button>`);
+  }
+
+  const meta = state.showArchived
+    ? `${visible.length} archived`
+    : filtering
+      ? `${visible.length} of ${scope.length} ${plural(scope.length, 'task')}`
+      : `${scope.length} ${plural(scope.length, 'task')}`;
+
+  const seg = (view, label, iconName) => `<button type="button" role="tab" aria-selected="${state.view === view}" class="inline-flex h-6 items-center gap-1 rounded-md px-2 text-[11.5px] font-semibold transition ${state.view === view ? 'bg-white text-ink shadow-sm' : 'text-muted hover:text-ink'}" data-action="view" data-view="${view}">${icon(iconName, 'h-3.5 w-3.5')}${label}</button>`;
+
+  parts.push(`<div class="ml-auto flex items-center gap-2 pl-1">
+    <span class="whitespace-nowrap text-[11.5px] tabular-nums text-muted" aria-live="polite">${meta}</span>
+    <div class="inline-flex rounded-lg bg-[#e4e8f3] p-0.5" role="tablist" aria-label="Board view">${seg('board', 'Board', 'board')}${seg('list', 'List', 'list')}</div>
+  </div>`);
+
+  toolbar.innerHTML = parts.join('');
+}
+
+/* ------------------------------------------------------------------ */
+/* Views                                                              */
+/* ------------------------------------------------------------------ */
+
+function cardHtml(task, index) {
+  const excerpt = excerptFromNotes(task.notes);
+  const open = state.selectedTaskId === task.id && state.panelOpen && state.panelMode === 'view';
+  const draggable = !task.archivedAt && !state.showArchived;
+  const foot = [
+    ...task.labels.map(labelChipHtml),
+    task.moduleName ? moduleChipHtml(task.moduleName) : '',
+  ].join('');
+  return `<article class="card animate-card-in${open ? ' is-open' : ''}" role="button" tabindex="0" data-action="open-task" data-task-id="${esc(task.id)}"${draggable ? ' draggable="true"' : ''} style="animation-delay:${Math.min(index, 8) * 30}ms" aria-label="${esc(task.displayId)}: ${esc(task.title)}${task.archivedAt ? ' (archived)' : ''}">
+    <span class="flex items-center justify-between gap-1">
+      <span class="task-id">${esc(task.displayId)}</span>
+      <span class="flex items-center gap-1">${task.archivedAt ? '<span class="chip chip-archived">Archived</span>' : ''}${prioHtml(task.priority)}</span>
+    </span>
+    <span class="card-title">${esc(task.title)}</span>
+    ${excerpt ? `<span class="card-excerpt">${esc(excerpt)}</span>` : ''}
+    ${foot ? `<span class="mt-1.5 flex flex-wrap items-center gap-1">${foot}</span>` : ''}
+  </article>`;
+}
+
+function boardHtml(project, tasks) {
+  const lanes = project.lanes.length ? project.lanes : [
+    { id: '__todo', name: 'To Do', status: 'todo' },
+    { id: '__doing', name: 'In Progress', status: 'doing' },
+    { id: '__done', name: 'Done', status: 'done' },
+  ];
+  const searching = Boolean(state.query.trim());
+  const columns = lanes.map((lane) => {
+    const laneTasks = tasks.filter((t) => t.laneId === lane.id);
+    let emptyText = 'No tasks in this lane';
+    if (state.showArchived) emptyText = 'No archived tasks here';
+    else if (searching || filtersActive()) emptyText = 'No matching tasks';
+    return `<section class="lane" data-lane-id="${esc(lane.id)}" data-status="${esc(lane.status)}" aria-label="${esc(lane.name)} lane">
+      <header class="flex items-center gap-1.5 px-1 pb-1.5 pt-0.5">
+        <span class="lane-dot" style="--st:${STATUS_HEX[lane.status] || 'var(--color-accent)'}" aria-hidden="true"></span>
+        <h2 class="truncate text-xs font-semibold tracking-[-0.005em] text-ink">${esc(lane.name)}</h2>
+        <span class="lane-count">${laneTasks.length}</span>
+        ${state.showArchived ? '<span class="ml-auto text-[10px] font-semibold text-amber-700">Archived</span>' : ''}
+      </header>
+      <div class="lane-cards flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto overscroll-contain px-0.5 pb-0.5">
+        ${laneTasks.length ? laneTasks.map((t, i) => cardHtml(t, i)).join('') : `<div class="lane-empty">${emptyText}</div>`}
+      </div>
+    </section>`;
+  }).join('');
+  return `<div class="board flex h-full snap-x snap-proximity gap-2 overflow-x-auto overflow-y-hidden px-2 pb-2 pt-2 sm:px-3 sm:pb-3" id="board">${columns}</div>`;
+}
+
+function listHtml(project, tasks) {
+  const open = (t) => state.selectedTaskId === t.id && state.panelOpen && state.panelMode === 'view';
+
+  const mobile = tasks.map((t) => `<button type="button" class="flex w-full flex-col rounded-xl border border-line bg-white p-3 text-left shadow-card transition hover:border-accent/40" data-action="open-task" data-task-id="${esc(t.id)}">
+    <span class="flex items-center gap-1.5">
+      <span class="task-id">${esc(t.displayId)}</span>
+      ${statusPill(project, t)}
+      ${t.archivedAt ? '<span class="chip chip-archived">Archived</span>' : ''}
+      <span class="ml-auto">${prioHtml(t.priority)}</span>
+    </span>
+    <span class="mt-1.5 font-display text-[13.5px] font-semibold leading-snug tracking-[-0.01em] text-ink">${esc(t.title)}</span>
+    ${(t.labels.length || t.moduleName) ? `<span class="mt-2 flex flex-wrap items-center gap-1">${t.labels.map(labelChipHtml).join('')}${t.moduleName ? moduleChipHtml(t.moduleName) : ''}</span>` : ''}
+  </button>`).join('');
+
+  const rows = tasks.map((t) => `<tr tabindex="0" data-action="open-task" data-task-id="${esc(t.id)}" class="cursor-pointer transition hover:bg-[#f7f9fe] focus-visible:outline-offset-[-2px] ${open(t) ? 'bg-accent/[0.06]' : ''} [&:last-child>td]:border-b-0" aria-label="Open ${esc(t.displayId)}: ${esc(t.title)}">
+    <td class="border-b border-[#eef0f7] px-3 py-2.5 pl-4 align-middle">
+      <div class="flex flex-col gap-0.5">
+        <span class="flex items-center gap-1.5 text-[13px] font-semibold leading-snug tracking-[-0.005em] text-ink">${esc(t.title)}${t.archivedAt ? '<span class="chip chip-archived">Archived</span>' : ''}</span>
+        <span class="task-id">${esc(t.displayId)}</span>
+      </div>
+    </td>
+    <td class="border-b border-[#eef0f7] px-3 py-2.5 align-middle">${statusPill(project, t)}</td>
+    <td class="border-b border-[#eef0f7] px-3 py-2.5 align-middle">${prioHtml(t.priority) || '<span class="text-muted/50">—</span>'}</td>
+    <td class="hidden border-b border-[#eef0f7] px-3 py-2.5 align-middle lg:table-cell">${t.moduleName ? `<span class="text-xs text-muted">${esc(t.moduleName)}</span>` : '<span class="text-muted/50">—</span>'}</td>
+    <td class="hidden border-b border-[#eef0f7] px-3 py-2.5 pr-4 align-middle xl:table-cell">${t.labels.length ? `<div class="flex flex-wrap items-center gap-1">${t.labels.map(labelChipHtml).join('')}</div>` : '<span class="text-muted/50">—</span>'}</td>
+  </tr>`).join('');
+
+  return `<div class="space-y-1.5 md:hidden">${mobile}</div>
+    <div class="hidden overflow-hidden rounded-xl border border-line bg-white shadow-card md:block">
+      <div class="overflow-x-auto">
+        <table class="w-full min-w-[520px] text-left text-xs">
+          <thead>
+            <tr>
+              <th scope="col" class="whitespace-nowrap border-b border-line bg-surface-2 px-3 py-2 pl-4 text-[10.5px] font-semibold text-muted">Task</th>
+              <th scope="col" class="whitespace-nowrap border-b border-line bg-surface-2 px-3 py-2 text-[10.5px] font-semibold text-muted">Status</th>
+              <th scope="col" class="whitespace-nowrap border-b border-line bg-surface-2 px-3 py-2 text-[10.5px] font-semibold text-muted">Priority</th>
+              <th scope="col" class="hidden whitespace-nowrap border-b border-line bg-surface-2 px-3 py-2 text-[10.5px] font-semibold text-muted lg:table-cell">Module</th>
+              <th scope="col" class="hidden whitespace-nowrap border-b border-line bg-surface-2 px-3 py-2 pr-4 text-[10.5px] font-semibold text-muted xl:table-cell">Labels</th>
+            </tr>
+          </thead>
+          <tbody>${rows}</tbody>
+        </table>
+      </div>
+    </div>`;
+}
+
+function modulesHtml(project) {
+  if (!project.modules.length) {
+    return emptyHtml({
+      iconName: 'modules',
+      title: 'No modules yet',
+      text: 'Group related tasks into a module to track progress across a launch, an epic, or a content series.',
+      action: 'new-module',
+      actionLabel: 'New module',
+      actionIcon: 'plus',
+    });
+  }
+  const tasks = searchTasks(project);
+  const searching = Boolean(state.query.trim());
+  const blocks = project.modules.map((m) => {
+    const mTasks = tasks.filter((t) => t.moduleId === m.id);
+    const done = mTasks.filter((t) => t.status === 'done').length;
+    const pct = mTasks.length ? Math.round((done / mTasks.length) * 100) : 0;
+    const breakdown = STATUS_ORDER.map((status) => {
+      const count = mTasks.filter((t) => t.status === status).length;
+      if (!count) return '';
+      return `<span class="inline-flex items-center gap-1.5"><i class="h-1.5 w-1.5 rounded-full status-${status} bg-[var(--st-dot)]" aria-hidden="true"></i>${esc(statusLabel(project, status))} <b class="font-semibold tabular-nums text-ink-2">${count}</b></span>`;
+    }).join('');
+    const rows = mTasks.length
+      ? mTasks.map((t) => `<button type="button" class="group flex w-full items-center gap-2.5 border-b border-[#eef0f7] px-1 py-2 text-left last:border-b-0" data-action="open-task" data-task-id="${esc(t.id)}">
+          <span class="task-id w-12 shrink-0 sm:w-14">${esc(t.displayId)}</span>
+          <span class="min-w-0 flex-1 text-[13px] font-semibold leading-snug tracking-[-0.005em] text-ink transition group-hover:text-accent-ink">${esc(t.title)}</span>
+          <span class="hidden sm:inline-flex">${statusPill(project, t)}</span>
+          ${prioHtml(t.priority)}
+        </button>`).join('')
+      : `<div class="lane-empty mt-3">${searching ? 'No tasks in this module match your search.' : 'No tasks in this module yet.'}</div>`;
+    return `<section class="rounded-xl border border-line bg-white p-3.5 shadow-card sm:p-4" aria-label="${esc(m.name)}">
+      <div class="flex items-start justify-between gap-4">
+        <div class="min-w-0">
+          <h2 class="font-display text-[16px] font-semibold tracking-[-0.015em] text-ink">${esc(m.name)}</h2>
+          ${m.description ? `<p class="mt-1 max-w-[70ch] text-xs leading-relaxed text-muted">${esc(m.description)}</p>` : ''}
+        </div>
+        <div class="shrink-0 text-right">
+          <div class="font-display text-[19px] font-bold leading-none tracking-[-0.02em] tabular-nums text-ink">${pct}%</div>
+          <div class="mt-1 text-[10.5px] text-muted">${done} of ${mTasks.length} done</div>
+        </div>
+      </div>
+      <div class="mt-3 h-1.5 overflow-hidden rounded-full bg-[#e9edf6]" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}" aria-label="${esc(m.name)} progress"><div class="h-full rounded-full bg-accent transition-[width] duration-500" style="width:${pct}%"></div></div>
+      ${breakdown ? `<div class="mt-2 flex flex-wrap items-center gap-x-3.5 gap-y-1 text-[11px] text-muted">${breakdown}</div>` : ''}
+      <div class="mt-3 flex flex-col border-t border-[#eef0f7]">${rows}</div>
+    </section>`;
+  }).join('');
+  return `<div class="space-y-2.5">${blocks}</div>`;
+}
+
+function labelsHtml(project) {
+  if (!project.labels.length) {
+    return emptyHtml({
+      iconName: 'labels',
+      title: 'No labels yet',
+      text: 'Labels tag tasks across a space — like Blog, Bug, or Launch — and gather everything with that label in one place.',
+      action: 'new-label',
+      actionLabel: 'New label',
+      actionIcon: 'plus',
+    });
+  }
+  const tasks = searchTasks(project);
+  const searching = Boolean(state.query.trim());
+  const blocks = project.labels.map((label) => {
+    const lTasks = tasks.filter((t) => t.labels.some((l) => l.id === label.id));
+    const rows = lTasks.length
+      ? lTasks.map((t) => `<button type="button" class="group flex w-full items-center gap-2.5 border-b border-[#eef0f7] px-0.5 py-2 text-left last:border-b-0" data-action="open-task" data-task-id="${esc(t.id)}" title="${esc(t.title)}">
+          <span class="task-id shrink-0">${esc(t.displayId)}</span>
+          <span class="min-w-0 flex-1 text-xs font-medium leading-snug text-ink-2 transition group-hover:text-accent-ink">${esc(t.title)}</span>
+        </button>`).join('')
+      : `<p class="py-3 text-xs text-muted">${searching ? 'No tasks with this label match your search.' : 'No tasks carry this label yet.'}</p>`;
+    return `<section class="rounded-xl border border-line bg-white p-3.5 shadow-card" style="--lab:${labelColor(label)}" aria-label="${esc(label.name)}">
+      <header class="flex items-center gap-2.5">
+        <span class="ml-0.5 h-2.5 w-2.5 shrink-0 rounded-full bg-[var(--lab)] ring-4 ring-[color-mix(in_srgb,var(--lab)_14%,transparent)]" aria-hidden="true"></span>
+        <h2 class="min-w-0 flex-1 truncate font-display text-[15px] font-semibold tracking-[-0.012em] text-ink">${esc(label.name)}</h2>
+        <span class="rounded-full bg-surface-2 px-2 py-0.5 text-[11px] font-semibold tabular-nums text-muted">${lTasks.filter((t) => !t.archivedAt).length}</span>
+      </header>
+      <div class="mt-2.5 flex flex-col border-t border-[#eef0f7]">${rows}</div>
+    </section>`;
+  }).join('');
+  return `<div class="grid gap-2.5 sm:grid-cols-2 xl:grid-cols-3">${blocks}</div>`;
+}
+
+function renderView() {
+  if (state.error && !state.data) {
+    viewEl.className = 'min-h-0 flex-1 overflow-y-auto px-3 pb-4 pt-3 sm:px-4';
+    viewEl.innerHTML = emptyHtml({
+      iconName: 'alert',
+      title: 'Could not load your board',
+      text: `${esc(state.error)} Check your connection and try again.`,
+      action: 'retry',
+      actionLabel: 'Try again',
+      actionIcon: 'refresh',
+      tone: 'error',
+    });
+    return;
+  }
+
+  if (!state.data) {
+    viewEl.className = 'min-h-0 flex-1 overflow-hidden';
+    viewEl.innerHTML = loadingHtml();
+    return;
+  }
+
+  const project = getProject();
+  if (!project) {
+    viewEl.className = 'min-h-0 flex-1 overflow-y-auto px-3 pb-4 pt-3 sm:px-4';
+    viewEl.innerHTML = emptyHtml({
+      iconName: 'empty',
+      title: 'No spaces yet',
+      text: 'Create your first space to start organizing work. Each space gets its own board, lanes, labels, and accent color.',
+      action: 'new-space',
+      actionLabel: 'New space',
+      actionIcon: 'plus',
+    });
+    return;
+  }
+
+  const banner = state.offline
+    ? `<div class="mx-2 mt-2 flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-900 sm:mx-3" role="status">${icon('alert', 'h-3.5 w-3.5')}Live updates paused — retrying automatically. Showing the last data loaded.</div>`
+    : '';
+
+  if (state.view === 'board') {
+    viewEl.className = 'min-h-0 flex-1 overflow-hidden';
+    const tasks = visibleTasks(project);
+    let content;
+    if (!project.tasks.length) {
+      content = `<div class="flex h-full items-center justify-center p-3 sm:p-4"><div class="w-full max-w-lg">${emptyHtml({
+        iconName: 'empty',
+        title: 'Nothing on the board yet',
+        text: 'Create your first task, or drag one here once it exists. Tasks you add show up in every view.',
+        action: 'new-task',
+        actionLabel: 'New task',
+        actionIcon: 'plus',
+      })}</div></div>`;
+    } else if (!tasks.length) {
+      const query = state.query.trim();
+      const allArchived = activeTasks(project).length === 0 && archiveCount(project) > 0 && !state.showArchived && !filtersActive();
+      let empty;
+      if (allArchived) {
+        empty = emptyHtml({
+          iconName: 'archive',
+          title: 'No active tasks',
+          text: 'Everything in this space is archived. Show archived tasks to restore them to the board.',
+          action: 'toggle-archived',
+          actionLabel: 'Show archived',
+          actionIcon: 'archive',
+        });
+      } else if (query && !filtersActiveExceptQuery()) {
+        empty = emptyHtml({
+          iconName: 'search',
+          title: 'No tasks match your search',
+          text: `Nothing in ${esc(project.name)} matches <strong class="font-semibold text-ink">“${esc(query)}”</strong>. Try a different keyword or clear the search.`,
+          action: 'clear-filters',
+          actionLabel: 'Clear search',
+          actionIcon: 'close',
+        });
+      } else {
+        empty = emptyHtml({
+          iconName: 'search',
+          title: 'No tasks match your filters',
+          text: `Nothing matches the current filters. Try a different keyword or clear the filters to see ${state.showArchived ? 'archived tasks' : `all ${activeTasks(project).length} ${plural(activeTasks(project).length, 'task')}`}.`,
+          action: 'clear-filters',
+          actionLabel: 'Clear filters',
+          actionIcon: 'close',
+        });
+      }
+      content = `<div class="flex h-full items-center justify-center p-3 sm:p-4"><div class="w-full max-w-lg">${empty}</div></div>`;
+    } else {
+      content = boardHtml(project, tasks);
+    }
+    viewEl.innerHTML = banner ? `<div class="flex h-full flex-col">${banner}<div class="min-h-0 flex-1">${content}</div></div>` : content;
+    return;
+  }
+
+  viewEl.className = 'min-h-0 flex-1 overflow-y-auto px-3 pb-4 pt-3 sm:px-4';
+  if (state.view === 'list') {
+    const tasks = visibleTasks(project);
+    let content;
+    if (!project.tasks.length) {
+      content = emptyHtml({ iconName: 'empty', title: 'Nothing on the board yet', text: 'Create your first task to see it listed here.', action: 'new-task', actionLabel: 'New task', actionIcon: 'plus' });
+    } else if (!tasks.length) {
+      content = emptyHtml({
+        iconName: 'search',
+        title: state.showArchived ? 'No archived tasks match' : 'No tasks match your filters',
+        text: 'Try a different keyword, or clear the filters to see everything in this space.',
+        action: 'clear-filters',
+        actionLabel: 'Clear filters',
+        actionIcon: 'close',
+      });
+    } else {
+      content = listHtml(project, tasks);
+    }
+    viewEl.innerHTML = banner + (content.startsWith('<div class="space-y-1.5') || content.startsWith('<div class="hidden') ? content : `<div class="max-w-lg">${content}</div>`);
+  } else if (state.view === 'modules') {
+    viewEl.innerHTML = banner + modulesHtml(project);
+  } else {
+    viewEl.innerHTML = banner + labelsHtml(project);
+  }
+}
+
+function archiveCount(project) {
+  return project.tasks.filter((t) => t.archivedAt).length;
+}
+
+function filtersActiveExceptQuery() {
+  return Boolean(state.labels.size || state.moduleId);
+}
+
+/* ------------------------------------------------------------------ */
+/* Task panel                                                         */
+/* ------------------------------------------------------------------ */
+
+function historyHtml(task) {
+  if (!task.history.length) return `<p class="text-xs text-muted">No changes recorded yet.</p>`;
+  const items = [...task.history].sort((a, b) => b.seq - a.seq);
+  const rows = items.map((h) => {
+    const oldV = h.oldValue || '';
+    const newV = h.newValue || '';
+    let text;
+    switch (h.field) {
+      case 'created':
+        text = `<b>Created</b> in ${esc(newV || 'To Do')}`;
+        break;
+      case 'notes':
+        text = `<b>Notes</b> ${oldV ? 'updated' : 'added'}`;
+        break;
+      case 'title':
+        text = `<b>Title</b> changed to “${esc(newV)}”`;
+        break;
+      case 'priority':
+        text = `<b>Priority</b> ${esc(oldV || 'No priority')} &rarr; ${esc(newV || 'No priority')}`;
+        break;
+      case 'labels':
+      case 'module':
+        text = `<b>${cap(h.field)}</b> ${esc(oldV || 'none')} &rarr; ${esc(newV || 'none')}`;
+        break;
+      case 'status':
+      case 'lane':
+        text = `<b>Moved</b> ${oldV ? `${esc(oldV)} &rarr; ` : 'to '}${esc(newV)}`;
+        break;
+      case 'due':
+        text = `<b>Due date</b> ${oldV ? `${esc(oldV)} &rarr; ` : ''}${esc(newV || 'cleared')}`;
+        break;
+      case 'archived':
+        text = `<b>Archived</b>${newV ? ` from ${esc(newV)}` : ''}`;
+        break;
+      case 'restored':
+        text = `<b>Restored</b>${newV ? ` to ${esc(newV)}` : ''}`;
+        break;
+      default:
+        text = `<b>${esc(cap(h.field))}</b> ${oldV ? `${esc(oldV)} &rarr; ` : ''}${esc(newV)}`;
+    }
+    const when = formatDateTime(h.at);
+    return `<li class="history-item" data-field="${esc(h.field)}">
+      <span class="history-dot" aria-hidden="true"></span>
+      <div class="min-w-0 text-[11.5px] leading-snug text-ink-2">
+        <div class="[&_b]:font-semibold [&_b]:text-ink">${text}</div>
+        <span class="mt-0.5 block text-[10.5px] text-muted">${esc(when)}${h.actor ? ` &middot; ${esc(h.actor)}` : ''}</span>
+      </div>
+    </li>`;
+  }).join('');
+  return `<ol class="flex flex-col">${rows}</ol>`;
+}
+
+function renderPanel() {
+  if (!state.panelOpen || !state.data) return;
+  if (!appRoot.contains(panel) || appRoot.classList.contains('hidden')) return;
+  const project = getProject();
+  if (!project) return;
+
+  const prevScroll = panel.dataset.renderKey === `${state.panelMode}:${state.selectedTaskId || 'new'}` ? (panel.querySelector('[data-panel-body]')?.scrollTop || 0) : 0;
+
+  if (state.panelMode === 'create' || state.panelMode === 'edit') {
+    const task = state.panelMode === 'edit' ? getSelectedTask() : null;
+    if (state.panelMode === 'edit' && !task) return;
+    panel.innerHTML = taskFormPanelHtml(project, task);
+  } else {
+    const task = getSelectedTask();
+    if (!task) return;
+    panel.innerHTML = taskViewPanelHtml(project, task);
+  }
+
+  panel.dataset.renderKey = `${state.panelMode}:${state.selectedTaskId || 'new'}`;
+  const body = panel.querySelector('[data-panel-body]');
+  if (body) body.scrollTop = prevScroll;
+}
+
+function taskFormPanelHtml(project, task) {
+  const editing = Boolean(task);
+  const laneDefault = task ? task.laneId : (project.lanes.find((l) => l.status === 'todo') || project.lanes[0])?.id;
+  const priority = task ? task.priority : 'none';
+  const labelIds = new Set(task ? task.labels.map((l) => l.id) : []);
+  const laneOptions = project.lanes.map((l) => `<option value="${esc(l.id)}"${l.id === laneDefault ? ' selected' : ''}>${esc(l.name)}</option>`).join('');
+  const prioOptions = PRIORITY_OPTIONS.map(([value, label]) => `<option value="${value}"${value === priority ? ' selected' : ''}>${label}</option>`).join('');
+  const moduleOptions = `<option value="">No module</option>${project.modules.map((m) => `<option value="${esc(m.id)}"${task && task.moduleId === m.id ? ' selected' : ''}>${esc(m.name)}</option>`).join('')}`;
+  const labelsField = project.labels.length
+    ? `<div class="flex flex-wrap gap-1.5">${project.labels.map((l) => `<label class="inline-flex cursor-pointer select-none items-center gap-1.5 rounded-full border border-line bg-white px-2.5 py-1 text-[11.5px] font-semibold text-ink-2 transition hover:border-line-strong has-[:checked]:border-accent/50 has-[:checked]:bg-accent/10 has-[:checked]:text-accent-ink">
+          <input type="checkbox" name="labelIds" value="${esc(l.id)}" class="checkbox-accent h-3 w-3"${labelIds.has(l.id) ? ' checked' : ''}>
+          <span class="h-1.5 w-1.5 rounded-full" style="background:${labelColor(l)}" aria-hidden="true"></span>${esc(l.name)}
+        </label>`).join('')}</div>`
+    : `<p class="text-[11.5px] text-muted">No labels yet. Create them from the Labels page.</p>`;
+
+  return `
+    <header class="flex h-12 shrink-0 items-center gap-2 border-b border-line bg-white/90 px-3.5 sm:px-4">
+      <span class="task-id">${editing ? esc(task.displayId) : 'New task'}</span>
+      ${editing ? statusPill(project, task) : `<span class="text-[11px] font-semibold text-accent-ink">${esc(project.name)}</span>`}
+      ${editing && task.archivedAt ? '<span class="chip chip-archived">Archived</span>' : ''}
+      <span class="flex-1"></span>
+      <button type="button" class="icon-btn -mr-1" data-action="close-panel" aria-label="Close task panel" title="Close (Esc)">${icon('close')}</button>
+    </header>
+    <form id="task-form" class="flex min-h-0 flex-1 flex-col" data-mode="${editing ? 'edit' : 'create'}" data-task-id="${editing ? esc(task.id) : ''}">
+      <div class="min-h-0 flex-1 space-y-3.5 overflow-y-auto px-4 py-4 sm:px-5" data-panel-body>
+        ${editing && task.archivedAt ? `<div class="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-relaxed text-amber-900">${icon('archive', 'h-4 w-4 shrink-0')}<span>This task is archived. Restore it from the task view to put it back on the board.</span></div>` : ''}
+        <div>
+          <label class="field-label" for="tf-title">Title</label>
+          <input id="tf-title" name="title" type="text" class="field" maxlength="200" required placeholder="What needs to be done?" value="${esc(task ? task.title : '')}" autocomplete="off">
+        </div>
+        <div>
+          <div class="mb-1 flex items-baseline justify-between gap-2">
+            <label class="field-label mb-0" for="tf-notes">Notes</label>
+            <span class="text-[10.5px] text-muted">Markdown supported</span>
+          </div>
+          <textarea id="tf-notes" name="notes" rows="7" class="field text-[12.5px]" placeholder="Add context, links, keyword lists, checklists…" maxlength="20000">${esc(task ? task.notes : '')}</textarea>
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="field-label" for="tf-lane">Lane</label>
+            <div class="relative"><select id="tf-lane" name="laneId" class="field appearance-none pr-8">${laneOptions}</select><span class="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-muted">${icon('chevron', 'h-3.5 w-3.5')}</span></div>
+          </div>
+          <div>
+            <label class="field-label" for="tf-priority">Priority</label>
+            <div class="relative"><select id="tf-priority" name="priority" class="field appearance-none pr-8">${prioOptions}</select><span class="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-muted">${icon('chevron', 'h-3.5 w-3.5')}</span></div>
+          </div>
+          <div>
+            <label class="field-label" for="tf-module">Module</label>
+            <div class="relative"><select id="tf-module" name="moduleId" class="field appearance-none pr-8">${moduleOptions}</select><span class="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-muted">${icon('chevron', 'h-3.5 w-3.5')}</span></div>
+          </div>
+          <div>
+            <label class="field-label" for="tf-due">Due date</label>
+            <input id="tf-due" name="dueDate" type="date" class="field" value="${esc(task && task.dueDate ? task.dueDate : '')}">
+          </div>
+        </div>
+        <fieldset>
+          <legend class="field-label">Labels</legend>
+          ${labelsField}
+        </fieldset>
+      </div>
+      <div class="flex shrink-0 items-center justify-end gap-2 border-t border-line bg-surface-2 px-4 py-2.5">
+        <button type="button" class="btn btn-ghost btn-sm" data-action="panel-cancel">Cancel</button>
+        <button type="submit" id="tf-submit" class="btn btn-primary btn-sm">${editing ? 'Save changes' : 'Create task'}</button>
+      </div>
+    </form>`;
+}
+
+function taskViewPanelHtml(project, task) {
+  const meta = [
+    ['Status', statusPill(project, task)],
+    ['Priority', prioHtml(task.priority) || '<span class="text-muted/60">None</span>'],
+    ['Module', task.moduleName ? esc(task.moduleName) : '<span class="text-muted/60">No module</span>'],
+    ['Due date', task.dueDate ? esc(formatDue(task.dueDate)) : '<span class="text-muted/60">No due date</span>'],
+  ];
+  const metaHtml = meta.map(([label, value]) => `<div class="bg-white/85 px-3 py-2"><dt class="text-[10.5px] font-semibold text-muted">${label}</dt><dd class="mt-1 flex min-h-5 items-center gap-1.5 text-xs font-semibold text-ink">${value}</dd></div>`).join('');
+  const tags = [
+    ...task.labels.map(labelChipHtml),
+    task.moduleName ? moduleChipHtml(task.moduleName) : '',
+  ].join('');
+
+  return `
+    <header class="flex h-12 shrink-0 items-center gap-2 border-b border-line bg-white/90 px-3.5 sm:px-4">
+      <span class="task-id">${esc(task.displayId)}</span>
+      ${statusPill(project, task)}
+      ${task.archivedAt ? '<span class="chip chip-archived">Archived</span>' : ''}
+      <span class="flex-1"></span>
+      <button type="button" class="icon-btn -mr-1" data-action="close-panel" aria-label="Close task panel" title="Close (Esc)">${icon('close')}</button>
+    </header>
+    <div class="min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-5" data-panel-body>
+      <h2 class="font-display text-[20px] font-bold leading-snug tracking-[-0.02em] text-ink" id="panel-title">${esc(task.title)}</h2>
+      ${tags ? `<div class="mt-2.5 flex flex-wrap gap-1">${tags}</div>` : ''}
+      ${task.archivedAt ? `<div class="mt-3.5 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-relaxed text-amber-900">${icon('archive', 'h-4 w-4 shrink-0')}<span>Archived on ${esc(formatDate(task.archivedAt))}. Restore it to put it back on the board.</span></div>` : ''}
+      <dl class="mt-3.5 grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-line bg-line">${metaHtml}</dl>
+      <section class="mt-4" aria-label="Notes">
+        <h3 class="mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-ink-2">${icon('notes', 'h-3.5 w-3.5 text-muted')}Notes</h3>
+        ${task.notes.trim() ? `<div class="md">${renderMarkdown(task.notes)}</div>` : '<p class="text-xs text-muted">No notes on this task yet.</p>'}
+      </section>
+      <section class="mt-4" aria-label="History">
+        <h3 class="mb-2 flex items-center gap-1.5 text-xs font-semibold text-ink-2">${icon('history', 'h-3.5 w-3.5 text-muted')}History<span class="rounded-full bg-surface-2 px-1.5 py-px text-[10.5px] font-semibold tabular-nums text-muted">${task.history.length}</span></h3>
+        ${historyHtml(task)}
+      </section>
+    </div>
+    <div class="flex shrink-0 items-center gap-1 border-t border-line bg-surface-2 px-3.5 py-2.5 sm:px-4">
+      ${task.archivedAt
+        ? `<button type="button" class="btn btn-ghost btn-sm" data-action="task-restore">${icon('restore')}Restore</button>`
+        : `<button type="button" class="btn btn-subtle btn-sm" data-action="task-archive">${icon('archive')}Archive</button>`}
+      <button type="button" class="btn btn-subtle btn-sm text-red-600 hover:bg-red-50 hover:text-red-700" data-action="task-delete">${icon('trash')}Delete</button>
+      <button type="button" class="btn btn-primary btn-sm ml-auto" data-action="panel-edit">${icon('edit')}Edit</button>
+    </div>`;
+}
+
+function updatePanelFocus(selector) {
+  const el = panel.querySelector(selector);
+  if (el) el.focus({ preventScroll: true });
+}
+
+function openTask(taskId) {
+  const found = findTaskById(taskId);
+  if (!found) return;
+  if (found.project.id !== state.projectId) state.projectId = found.project.id;
+  state.selectedTaskId = taskId;
+  state.panelOpen = true;
+  state.panelMode = 'view';
+  renderAll();
+  renderPanel();
+  syncPanelClasses();
+  syncUrl();
+  updatePanelFocus('.panel-close, [data-action="close-panel"]');
+}
+
+function startCreateTask() {
+  const project = getProject();
+  if (!project) return;
+  closeSidebar();
+  state.selectedTaskId = null;
+  state.panelOpen = true;
+  state.panelMode = 'create';
+  renderAll();
+  renderPanel();
+  syncPanelClasses();
+  syncUrl();
+  updatePanelFocus('#tf-title');
+}
+
+function startEditTask() {
+  if (!getSelectedTask()) return;
+  state.panelMode = 'edit';
+  renderHeader();
+  renderPanel();
+  updatePanelFocus('#tf-title');
+}
+
+function cancelPanelForm() {
+  if (state.panelMode === 'create') {
+    closePanel();
+    return;
+  }
+  state.panelMode = 'view';
+  renderHeader();
+  renderPanel();
+  const body = panel.querySelector('[data-panel-body]');
+  if (body) body.scrollTop = 0;
+  updatePanelFocus('[data-action="panel-edit"]');
+}
+
+function closePanel() {
+  if (!state.panelOpen) return;
+  const prevId = state.selectedTaskId;
+  state.panelOpen = false;
+  state.selectedTaskId = null;
+  state.panelMode = 'view';
+  renderAll();
+  syncUrl();
+  syncPanelClasses();
+  if (prevId) {
+    const target = document.querySelector(`[data-task-id="${CSS.escape(prevId)}"]`);
+    if (target) target.focus({ preventScroll: true });
+  }
+}
+
+function hidePanelInstant() {
+  state.panelOpen = false;
+  state.selectedTaskId = null;
+  state.panelMode = 'view';
+  panel.classList.add('translate-x-full');
+  panel.classList.remove('translate-x-0');
+  panel.setAttribute('aria-hidden', 'true');
+  scrim.classList.add('hidden');
+}
+
+function syncPanelClasses() {
+  if (state.panelOpen) {
+    panel.classList.remove('translate-x-full');
+    panel.classList.add('translate-x-0');
+    panel.setAttribute('aria-hidden', 'false');
+    scrim.classList.remove('hidden');
+  } else {
+    panel.classList.add('translate-x-full');
+    panel.classList.remove('translate-x-0');
+    panel.setAttribute('aria-hidden', 'true');
+    scrim.classList.add('hidden');
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Modals                                                             */
+/* ------------------------------------------------------------------ */
+
+function openModal(modal) {
+  state.modal = modal;
+  renderModal();
+  const input = modalRoot.querySelector('input:not([type="radio"]), textarea');
+  if (input) input.focus({ preventScroll: true });
+}
+
+function closeModal() {
+  state.modal = null;
+  modalRoot.innerHTML = '';
+}
+
+function modalError(message) {
+  const box = modalRoot.querySelector('#modal-error');
+  if (!box) return;
+  if (message) {
+    box.textContent = message;
+    box.classList.remove('hidden');
+  } else {
+    box.classList.add('hidden');
+    box.textContent = '';
+  }
+}
+
+function renderModal() {
+  const modal = state.modal;
+  if (!modal) {
+    modalRoot.innerHTML = '';
+    return;
+  }
+  const project = getProject();
+  const buttons = (submitLabel, danger = false) => `<div class="mt-4 flex justify-end gap-2">
+    <button type="button" class="btn btn-ghost btn-sm" data-action="modal-cancel">Cancel</button>
+    <button type="submit" id="modal-submit" class="btn btn-sm ${danger ? 'bg-red-600 text-white shadow-sm hover:bg-red-700' : 'btn-primary'}">${esc(submitLabel)}</button>
+  </div>`;
+  const wrap = (title, body, submitLabel, { danger = false, iconName = 'plus' } = {}) => `
+    <div class="fixed inset-0 z-[60] flex items-end justify-center bg-slate-950/45 p-0 backdrop-blur-[2px] sm:items-center sm:p-4" data-modal-backdrop>
+      <div class="w-full max-w-[380px] rounded-t-2xl border border-line bg-white p-4 shadow-pop sm:rounded-2xl sm:p-5" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+        <div class="mb-3 flex items-center gap-2.5">
+          <span class="grid h-8 w-8 place-items-center rounded-lg ${danger ? 'bg-red-50 text-red-600' : 'bg-accent-soft text-accent'}">${icon(iconName, 'h-4 w-4')}</span>
+          <h2 id="modal-title" class="font-display text-[17px] font-semibold tracking-[-0.015em] text-ink">${esc(title)}</h2>
+        </div>
+        <p id="modal-error" class="mb-3 hidden rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium leading-relaxed text-red-700" role="alert"></p>
+        <form id="modal-form" data-modal-type="${esc(modal.type)}" novalidate>${body}${buttons(submitLabel, danger)}</form>
+      </div>
+    </div>`;
+
+  if (modal.type === 'new-space') {
+    modalRoot.innerHTML = wrap('New space', `
+      <div>
+        <label class="field-label" for="modal-name">Space name</label>
+        <input id="modal-name" name="name" type="text" class="field" maxlength="80" placeholder="Marketing site" autocomplete="off" required>
+      </div>
+      <div class="mt-3">
+        <span class="field-label">Accent color</span>
+        ${swatchesHtml('color', PROJECT_SWATCHES, 'indigo')}
+      </div>`, 'Create space', { iconName: 'folder' });
+  } else if (modal.type === 'new-label') {
+    modalRoot.innerHTML = wrap('New label', `
+      <div>
+        <label class="field-label" for="modal-name">Label name</label>
+        <input id="modal-name" name="name" type="text" class="field" maxlength="40" placeholder="Content" autocomplete="off" required>
+      </div>
+      <div class="mt-3">
+        <span class="field-label">Color</span>
+        ${swatchesHtml('color', LABEL_SWATCHES, 'blue')}
+      </div>`, 'Create label', { iconName: 'labels' });
+  } else if (modal.type === 'new-module') {
+    modalRoot.innerHTML = wrap('New module', `
+      <div>
+        <label class="field-label" for="modal-name">Module name</label>
+        <input id="modal-name" name="name" type="text" class="field" maxlength="80" placeholder="Q1 launch" autocomplete="off" required>
+      </div>
+      <div class="mt-3">
+        <label class="field-label" for="modal-desc">Description <span class="font-normal text-muted/70">(optional)</span></label>
+        <textarea id="modal-desc" name="description" rows="2" class="field text-[12.5px]" maxlength="500" placeholder="What belongs in this module?"></textarea>
+      </div>`, 'Create module', { iconName: 'modules' });
+  } else if (modal.type === 'delete-task') {
+    modalRoot.innerHTML = wrap('Delete this task?', `
+      <p class="text-xs leading-relaxed text-muted">This permanently removes <strong class="font-semibold text-ink">${esc(modal.displayId)} — ${esc(modal.title)}</strong> and its history. This can’t be undone.</p>
+      <p class="mt-2 text-xs leading-relaxed text-muted">If you only want it off the board, archive it instead.</p>`, 'Delete permanently', { danger: true, iconName: 'trash' });
+  }
+}
+
+async function handleModalSubmit(event) {
+  event.preventDefault();
+  const form = event.target;
+  if (!form || form.id !== 'modal-form' || !state.modal) return;
+  const type = form.dataset.modalType;
+  const project = getProject();
+  const fd = new FormData(form);
+  const submit = modalRoot.querySelector('#modal-submit');
+  const label = submit ? submit.textContent : '';
+  modalError('');
+
+  if (submit) {
+    submit.disabled = true;
+    submit.textContent = type === 'delete-task' ? 'Deleting…' : 'Creating…';
+  }
+
+  try {
+    if (type === 'new-space') {
+      const name = String(fd.get('name') || '').trim();
+      if (!name) throw new Error('Enter a name for the space.');
+      const res = await authedApi('/api/projects', { method: 'POST', body: { name, color: String(fd.get('color') || 'indigo') } });
+      closeModal();
+      state.projectId = res.project.id;
+      state.view = 'board';
+      state.labels.clear();
+      state.moduleId = null;
+      state.showArchived = false;
+      state.query = '';
+      searchInput.value = '';
+      state.selectedTaskId = null;
+      state.panelOpen = false;
+      state.panelMode = 'view';
+      await refreshBoard({ silent: true });
+      renderAll();
+      syncPanelClasses();
+      syncUrl();
+      closeSidebar();
+      showToast(`Space “${res.project.name}” created`);
+    } else if (type === 'new-label') {
+      const name = String(fd.get('name') || '').trim();
+      if (!name) throw new Error('Enter a name for the label.');
+      await authedApi(`/api/projects/${project.id}/labels`, { method: 'POST', body: { name, color: String(fd.get('color') || 'blue') } });
+      closeModal();
+      await refreshBoard({ silent: true });
+      showToast(`Label “${name}” created`);
+    } else if (type === 'new-module') {
+      const name = String(fd.get('name') || '').trim();
+      if (!name) throw new Error('Enter a name for the module.');
+      await authedApi(`/api/projects/${project.id}/modules`, { method: 'POST', body: { name, description: String(fd.get('description') || '') } });
+      closeModal();
+      await refreshBoard({ silent: true });
+      showToast(`Module “${name}” created`);
+    } else if (type === 'delete-task') {
+      await authedApi(`/api/tasks/${state.modal.taskId}`, { method: 'DELETE' });
+      closeModal();
+      state.panelOpen = false;
+      state.selectedTaskId = null;
+      state.panelMode = 'view';
+      await refreshBoard({ silent: true });
+      renderAll();
+      syncPanelClasses();
+      syncUrl();
+      showToast('Task deleted');
+    }
+  } catch (err) {
+    if (err.status === 401) return;
+    modalError(err.message || 'Something went wrong. Please try again.');
+    if (submit) {
+      submit.disabled = false;
+      submit.textContent = label;
+    }
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Task actions                                                       */
+/* ------------------------------------------------------------------ */
+
+async function submitTaskForm(form) {
+  const mode = form.dataset.mode;
+  const fd = new FormData(form);
+  const payload = {
+    title: String(fd.get('title') || '').trim(),
+    notes: String(fd.get('notes') || ''),
+    laneId: String(fd.get('laneId') || ''),
+    priority: String(fd.get('priority') || 'none'),
+    moduleId: String(fd.get('moduleId') || '') || null,
+    dueDate: String(fd.get('dueDate') || '') || null,
+    labelIds: fd.getAll('labelIds').map(String),
+  };
+  if (!payload.title) {
+    showToast('Add a title for the task');
+    updatePanelFocus('#tf-title');
+    return;
+  }
+  const submit = form.querySelector('#tf-submit');
+  const busyLabel = mode === 'create' ? 'Creating…' : 'Saving…';
+  const idleLabel = mode === 'create' ? 'Create task' : 'Save changes';
+  if (submit) {
+    submit.disabled = true;
+    submit.textContent = busyLabel;
+  }
+  try {
+    if (mode === 'create') {
+      const project = getProject();
+      const res = await authedApi(`/api/projects/${project.id}/tasks`, { method: 'POST', body: payload });
+      state.panelMode = 'view';
+      state.selectedTaskId = res.task.id;
+      state.panelOpen = true;
+      await refreshBoard({ silent: true });
+      renderPanel();
+      syncPanelClasses();
+      syncUrl();
+      showToast(`${res.task.displayId} created`);
+      updatePanelFocus('[data-action="close-panel"]');
+    } else {
+      await authedApi(`/api/tasks/${form.dataset.taskId}`, { method: 'PATCH', body: payload });
+      state.panelMode = 'view';
+      await refreshBoard({ silent: true });
+      renderPanel();
+      syncPanelClasses();
+      showToast('Task saved');
+      updatePanelFocus('[data-action="close-panel"]');
+    }
+  } catch (err) {
+    if (submit) {
+      submit.disabled = false;
+      submit.textContent = idleLabel;
+    }
+    if (err.status !== 401) showToast(err.message || 'Could not save the task');
+  }
+}
+
+async function moveTaskToLane(taskId, laneId) {
+  const found = findTaskById(taskId);
+  if (!found) return;
+  const { task, project } = found;
+  if (task.laneId === laneId) return;
+  const lane = project.lanes.find((l) => l.id === laneId);
+  try {
+    await authedApi(`/api/tasks/${taskId}`, { method: 'PATCH', body: { laneId } });
+    await refreshBoard({ silent: true });
+    showToast(`Moved ${task.displayId} to ${lane ? lane.name : 'lane'}`);
+  } catch (err) {
+    if (err.status !== 401) showToast(err.message || 'Could not move the task');
+  }
+}
+
+async function archiveSelectedTask(archived) {
+  const task = getSelectedTask();
+  if (!task) return;
+  try {
+    await authedApi(`/api/tasks/${task.id}/${archived ? 'archive' : 'restore'}`, { method: 'POST', body: {} });
+    await refreshBoard({ silent: true });
+    state.panelMode = 'view';
+    renderPanel();
+    syncPanelClasses();
+    showToast(archived ? 'Task archived' : 'Task restored');
+    updatePanelFocus(archived ? '[data-action="task-restore"]' : '[data-action="panel-edit"]');
+  } catch (err) {
+    if (err.status !== 401) showToast(err.message || 'Could not update the task');
+  }
+}
+
+function promptDeleteTask() {
+  const task = getSelectedTask();
+  if (!task) return;
+  openModal({ type: 'delete-task', taskId: task.id, displayId: task.displayId, title: task.title });
+}
+
+/* ------------------------------------------------------------------ */
+/* URL + location                                                     */
+/* ------------------------------------------------------------------ */
+
+function syncUrl() {
+  if (!state.user) return;
+  const params = new URLSearchParams();
+  const project = getProject();
+  if (project) params.set('project', project.key);
+  if (state.panelOpen && state.panelMode === 'view') {
+    const task = getSelectedTask();
+    if (task) params.set('task', task.displayId);
+  }
+  const q = state.query.trim();
+  if (q) params.set('q', q);
+  const qs = params.toString();
+  history.replaceState(null, '', `${location.pathname}${qs ? `?${qs}` : ''}#/${state.view}`);
+}
+
+function applyLocation() {
+  if (!state.user) return;
+  const params = new URLSearchParams(location.search);
+  const rawView = location.hash.replace(/^#\/?/, '');
+  state.view = VIEWS.includes(rawView) ? rawView : 'board';
+  state.query = params.get('q') || '';
+  searchInput.value = state.query;
+  if (state.data) {
+    const projectParam = params.get('project');
+    const project = state.data.projects.find((p) => p.key === projectParam || p.id === projectParam);
+    if (project) state.projectId = project.id;
+    const taskParam = params.get('task');
+    const found = taskParam ? findTaskByDisplayId(taskParam) : null;
+    state.selectedTaskId = found ? found.task.id : null;
+    state.panelOpen = Boolean(found);
+    state.panelMode = 'view';
+    if (found) state.projectId = found.project.id;
+  } else {
+    state.pendingProject = params.get('project');
+    state.pendingTask = params.get('task');
+  }
+  renderAll();
+  renderPanel();
+  syncPanelClasses();
+}
+
+/* ------------------------------------------------------------------ */
+/* Mobile sidebar                                                     */
+/* ------------------------------------------------------------------ */
+
+function openSidebar() {
+  sidebar.classList.remove('-translate-x-full');
+  sidebar.classList.add('translate-x-0');
+  sidebarScrim.classList.remove('hidden');
+}
+
+function closeSidebar() {
+  sidebar.classList.add('-translate-x-full');
+  sidebar.classList.remove('translate-x-0');
+  sidebarScrim.classList.add('hidden');
+}
+
+/* ------------------------------------------------------------------ */
+/* Toast + sync UI                                                    */
+/* ------------------------------------------------------------------ */
+
+function showToast(message) {
+  clearTimeout(toastTimer);
+  toastEl.textContent = message;
+  toastEl.classList.add('is-visible');
+  toastTimer = setTimeout(() => toastEl.classList.remove('is-visible'), 2400);
+}
+
+function setSpinning(on) {
+  clearTimeout(spinTimer);
+  const svg = $('#refresh-btn svg');
+  if (!svg) return;
+  svg.classList.toggle('animate-spin', on);
+  if (!on) spinTimer = null;
+}
+
+function updateSyncUI() {
+  const dot = $('#live-dot');
+  const label = $('#sync-label');
+  if (!dot || !label) return;
+  if (!state.user) return;
+  if (state.loadingBoard && !state.data) {
+    dot.className = 'h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400';
+    label.textContent = 'Connecting…';
+    return;
+  }
+  if (state.offline) {
+    dot.className = 'h-1.5 w-1.5 shrink-0 rounded-full bg-amber-400';
+    label.textContent = 'Reconnecting…';
+    return;
+  }
+  if (state.error && !state.data) {
+    dot.className = 'h-1.5 w-1.5 shrink-0 rounded-full bg-red-400';
+    label.textContent = 'Not connected';
+    return;
+  }
+  dot.className = 'h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400 animate-pulse-dot';
+  label.textContent = state.lastSyncAt ? `Live · ${relTime(state.lastSyncAt)}` : 'Live';
+}
+
+/* ------------------------------------------------------------------ */
+/* Render orchestration                                               */
+/* ------------------------------------------------------------------ */
+
+function renderAll() {
+  applyAccent();
+  renderSidebar();
+  renderHeader();
+  renderToolbar();
+  renderView();
+  if (state.panelMode === 'view') renderPanel();
+  updateSyncUI();
+}
+
+/* ------------------------------------------------------------------ */
+/* Data loading                                                       */
+/* ------------------------------------------------------------------ */
+
+function reconcileBoard(board) {
+  const prev = state.data ? JSON.stringify(state.data.projects) : null;
+  const next = JSON.stringify(board.projects);
+  if (prev === next) return false;
+
+  state.data = board;
+  const projects = board.projects;
+
+  let project = projects.find((p) => p.id === state.projectId);
+  if (!project && state.pendingProject) {
+    project = projects.find((p) => p.key === state.pendingProject || p.id === state.pendingProject);
+  }
+  if (!project) project = projects[0] || null;
+  state.projectId = project ? project.id : null;
+
+  if (state.pendingTask) {
+    const found = findTaskByDisplayId(state.pendingTask);
+    if (found) {
+      state.projectId = found.project.id;
+      state.selectedTaskId = found.task.id;
+      state.panelOpen = true;
+      state.panelMode = 'view';
+    }
+    state.pendingTask = null;
+  }
+  state.pendingProject = null;
+
+  if (state.selectedTaskId && !findTaskById(state.selectedTaskId)) {
+    state.selectedTaskId = null;
+    state.panelOpen = false;
+    state.panelMode = 'view';
+  }
+  if (state.moduleId && !(project && project.modules.some((m) => m.id === state.moduleId))) {
+    state.moduleId = null;
+  }
+  if (project) {
+    for (const id of [...state.labels]) {
+      if (!project.labels.some((l) => l.id === id)) state.labels.delete(id);
+    }
+    // Leave archived mode automatically once nothing is archived anymore.
+    if (state.showArchived && !project.tasks.some((t) => t.archivedAt)) state.showArchived = false;
+  } else {
+    state.labels.clear();
+    state.showArchived = false;
+  }
+
+  renderAll();
+  syncPanelClasses();
+  syncUrl();
+  return true;
+}
+
+async function refreshBoard({ manual = false, silent = false } = {}) {
+  if (refreshInFlight || !state.user) return;
+  refreshInFlight = true;
+  if (manual) setSpinning(true);
+  try {
+    const board = await authedApi('/api/board');
+    const wasOffline = state.offline;
+    const wasInitial = !state.data;
+    state.loadingBoard = false;
+    state.error = null;
+    state.offline = false;
+    state.lastSyncAt = Date.now();
+    const changed = reconcileBoard(board);
+    if (wasOffline && !changed) renderAll();
+    updateSyncUI();
+    if (manual) showToast('Board is up to date');
+    else if (wasOffline && !wasInitial && !silent) showToast('Back online — live updates resumed');
+  } catch (err) {
+    if (err.status === 401) return;
+    state.loadingBoard = false;
+    if (state.data) {
+      state.offline = true;
+      state.error = null;
+      renderAll();
+    } else {
+      state.offline = false;
+      state.error = err.message || 'Could not load your board.';
+      renderAll();
+    }
+    if (manual) showToast('Could not refresh — retrying');
+  } finally {
+    refreshInFlight = false;
+    if (manual) {
+      spinTimer = setTimeout(() => setSpinning(false), 450);
+    } else {
+      setSpinning(false);
+    }
+  }
+}
+
+function stopPolling() {
+  if (pollTimer) {
+    clearInterval(pollTimer);
+    pollTimer = null;
+  }
+}
+
+function startPolling() {
+  stopPolling();
+  pollTimer = setInterval(() => {
+    if (!document.hidden && state.user) refreshBoard({ silent: true });
+  }, 5000);
+}
+
+async function enterApp() {
+  closeModal();
+  closeSidebar();
+  hidePanelInstant();
+  authRoot.classList.add('hidden');
+  authRoot.innerHTML = '';
+  appRoot.classList.remove('hidden');
+
+  state.data = null;
+  state.error = null;
+  state.offline = false;
+  state.loadingBoard = true;
+  state.query = '';
+  state.labels.clear();
+  state.moduleId = null;
+  state.showArchived = false;
+  state.projectId = null;
+  state.selectedTaskId = null;
+  state.panelOpen = false;
+  state.panelMode = 'view';
+  state.modal = null;
+  state.lastSyncAt = null;
+  state.pendingProject = null;
+  state.pendingTask = null;
+  panel.innerHTML = '';
+  panel.dataset.renderKey = '';
+
+  const params = new URLSearchParams(location.search);
+  state.pendingProject = params.get('project');
+  state.pendingTask = params.get('task');
+  state.query = params.get('q') || '';
+  searchInput.value = state.query;
+  const hashView = location.hash.replace(/^#\/?/, '');
+  state.view = VIEWS.includes(hashView) ? hashView : 'board';
+
+  renderAll();
+  await refreshBoard({ silent: true });
+  startPolling();
+}
+
+async function logout() {
+  try {
+    await api('/api/auth/logout', { method: 'POST', body: {} });
+  } catch {
+    /* clear locally regardless */
+  }
+  state.user = null;
+  state.data = null;
+  stopPolling();
+  closeModal();
+  closeSidebar();
+  hidePanelInstant();
+  panel.innerHTML = '';
+  history.replaceState(null, '', `${location.pathname}#/login`);
+  state.authMode = 'login';
+  state.authMessage = '';
+  renderAuth();
+}
+
+/* ------------------------------------------------------------------ */
+/* Actions dispatcher                                                 */
+/* ------------------------------------------------------------------ */
+
+function setView(view) {
+  if (!VIEWS.includes(view) || state.view === view) return;
+  state.view = view;
+  renderAll();
+  renderPanel();
+  syncPanelClasses();
+  syncUrl();
+  closeSidebar();
+  window.scrollTo({ top: 0 });
+}
+
+function selectProject(projectId) {
+  if (state.projectId === projectId) {
+    closeSidebar();
+    return;
+  }
+  state.projectId = projectId;
+  state.selectedTaskId = null;
+  state.panelOpen = false;
+  state.panelMode = 'view';
+  state.labels.clear();
+  state.moduleId = null;
+  state.showArchived = false;
+  renderAll();
+  syncPanelClasses();
+  syncUrl();
+  closeSidebar();
+}
+
+function toggleLabel(labelId) {
+  if (state.labels.has(labelId)) state.labels.delete(labelId);
+  else state.labels.add(labelId);
+  renderAll();
+  if (state.panelMode === 'view') renderPanel();
+  syncUrl();
+  const chip = toolbar.querySelector(`[data-label-id="${CSS.escape(labelId)}"]`);
+  if (chip) chip.focus({ preventScroll: true });
+}
+
+function clearFilters() {
+  state.query = '';
+  state.labels.clear();
+  state.moduleId = null;
+  searchInput.value = '';
+  renderAll();
+  if (state.panelMode === 'view') renderPanel();
+  syncUrl();
+  searchInput.focus({ preventScroll: true });
+}
+
+function toggleArchived() {
+  state.showArchived = !state.showArchived;
+  renderAll();
+  syncUrl();
+}
+
+/* ------------------------------------------------------------------ */
+/* Events                                                             */
+/* ------------------------------------------------------------------ */
+
+document.addEventListener('click', (e) => {
+  if (state.modal) {
+    const backdrop = e.target.closest('[data-modal-backdrop]');
+    if (backdrop && e.target === backdrop) {
+      closeModal();
+      return;
+    }
+  }
+  const brand = e.target.closest?.('.brand-link');
+  if (brand) {
+    e.preventDefault();
+    setView('board');
+    return;
+  }
+  const el = e.target.closest?.('[data-action]');
+  if (!el) return;
+  const action = el.dataset.action;
+  switch (action) {
+    case 'view':
+      setView(el.dataset.view);
+      break;
+    case 'project':
+      selectProject(el.dataset.projectId);
+      break;
+    case 'open-task':
+      openTask(el.dataset.taskId);
+      break;
+    case 'close-panel':
+      closePanel();
+      break;
+    case 'panel-edit':
+      startEditTask();
+      break;
+    case 'panel-cancel':
+      cancelPanelForm();
+      break;
+    case 'toggle-label':
+      toggleLabel(el.dataset.labelId);
+      break;
+    case 'clear-filters':
+      clearFilters();
+      break;
+    case 'toggle-archived':
+      toggleArchived();
+      break;
+    case 'new-task':
+      startCreateTask();
+      break;
+    case 'new-space':
+      closeSidebar();
+      openModal({ type: 'new-space' });
+      break;
+    case 'new-label':
+      openModal({ type: 'new-label' });
+      break;
+    case 'new-module':
+      openModal({ type: 'new-module' });
+      break;
+    case 'task-archive':
+      archiveSelectedTask(true);
+      break;
+    case 'task-restore':
+      archiveSelectedTask(false);
+      break;
+    case 'task-delete':
+      promptDeleteTask();
+      break;
+    case 'modal-cancel':
+      closeModal();
+      break;
+    case 'logout':
+      logout();
+      break;
+    case 'retry':
+      refreshBoard({ manual: true });
+      break;
+    default:
+      break;
+  }
+});
+
+panel.addEventListener('submit', (e) => {
+  if (e.target && e.target.id === 'task-form') {
+    e.preventDefault();
+    submitTaskForm(e.target);
+  }
+});
+
+modalRoot.addEventListener('submit', handleModalSubmit);
+
+toolbar.addEventListener('change', (e) => {
+  if (e.target && e.target.id === 'module-select') {
+    state.moduleId = e.target.value || null;
+    renderAll();
+    if (state.panelMode === 'view') renderPanel();
+    syncUrl();
+    const select = $('#module-select');
+    if (select) select.focus({ preventScroll: true });
+  }
+});
+
+searchInput.addEventListener('input', () => {
+  state.query = searchInput.value;
+  renderToolbar();
+  renderView();
+  syncUrl();
+});
+
+newTaskBtn.addEventListener('click', startCreateTask);
+$('#refresh-btn').addEventListener('click', () => refreshBoard({ manual: true }));
+$('#menu-btn').addEventListener('click', openSidebar);
+$('#sidebar-close').addEventListener('click', closeSidebar);
+sidebarScrim.addEventListener('click', closeSidebar);
+scrim.addEventListener('click', () => {
+  if (state.panelOpen) closePanel();
+});
+
+document.addEventListener('keydown', (e) => {
+  const target = e.target instanceof Element ? e.target : null;
+
+  if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'k' && state.user) {
+    e.preventDefault();
+    if (state.panelOpen && (state.panelMode === 'edit' || state.panelMode === 'create')) return;
+    searchInput.focus();
+    searchInput.select();
+    return;
+  }
+  if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && target && target.closest('#task-form')) {
+    e.preventDefault();
+    target.closest('#task-form').requestSubmit();
+    return;
+  }
+  if (e.key === 'Escape') {
+    if (state.modal) {
+      e.preventDefault();
+      closeModal();
+    } else if (state.panelOpen) {
+      e.preventDefault();
+      if (state.panelMode === 'edit') cancelPanelForm();
+      else closePanel();
+    } else if (sidebarScrim && !sidebarScrim.classList.contains('hidden')) {
+      closeSidebar();
+    } else if (document.activeElement === searchInput) {
+      searchInput.blur();
+    }
+    return;
+  }
+  if ((e.key === 'Enter' || e.key === ' ') && target && target.matches('.card[data-action="open-task"], tr[data-action="open-task"]')) {
+    e.preventDefault();
+    openTask(target.dataset.taskId);
+  }
+});
+
+/* Drag and drop between lanes (desktop pointer devices) */
+viewEl.addEventListener('dragstart', (e) => {
+  const card = e.target.closest?.('.card');
+  if (!card || state.showArchived || card.getAttribute('draggable') !== 'true') return;
+  state.draggingId = card.dataset.taskId;
+  e.dataTransfer.effectAllowed = 'move';
+  e.dataTransfer.setData('text/plain', state.draggingId);
+  requestAnimationFrame(() => card.classList.add('is-dragging'));
+});
+
+viewEl.addEventListener('dragend', () => {
+  state.draggingId = null;
+  viewEl.querySelectorAll('.card.is-dragging').forEach((el) => el.classList.remove('is-dragging'));
+  viewEl.querySelectorAll('.lane.drag-over').forEach((el) => el.classList.remove('drag-over'));
+});
+
+viewEl.addEventListener('dragover', (e) => {
+  const lane = e.target.closest?.('.lane');
+  if (!lane || !state.draggingId) return;
+  e.preventDefault();
+  e.dataTransfer.dropEffect = 'move';
+  viewEl.querySelectorAll('.lane.drag-over').forEach((el) => {
+    if (el !== lane) el.classList.remove('drag-over');
+  });
+  lane.classList.add('drag-over');
+});
+
+viewEl.addEventListener('dragleave', (e) => {
+  const lane = e.target.closest?.('.lane');
+  if (!lane) return;
+  if (e.relatedTarget && lane.contains(e.relatedTarget)) return;
+  lane.classList.remove('drag-over');
+});
+
+viewEl.addEventListener('drop', (e) => {
+  const lane = e.target.closest?.('.lane');
+  if (!lane || !state.draggingId) return;
+  e.preventDefault();
+  const taskId = state.draggingId;
+  const laneId = lane.dataset.laneId;
+  state.draggingId = null;
+  lane.classList.remove('drag-over');
+  viewEl.querySelectorAll('.card.is-dragging').forEach((el) => el.classList.remove('is-dragging'));
+  if (!laneId || laneId.startsWith('__')) return;
+  moveTaskToLane(taskId, laneId);
+});
+
+window.addEventListener('popstate', applyLocation);
+window.addEventListener('hashchange', applyLocation);
+
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && state.user) refreshBoard({ silent: true });
+});
+
+/* ------------------------------------------------------------------ */
+/* Boot                                                               */
+/* ------------------------------------------------------------------ */
+
+(function boot() {
+  const kbd = $('#search-kbd');
+  if (kbd && !/Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent)) {
+    kbd.textContent = 'Ctrl K';
+  }
+
+  authRoot.classList.remove('hidden');
+  authRoot.innerHTML = `<div class="flex h-full items-center justify-center"><div class="flex items-center gap-3 text-muted"><span class="grid h-9 w-9 animate-pulse place-items-center rounded-xl bg-gradient-to-br from-accent to-accent-ink text-white">${icon('logo', 'h-5 w-5')}</span><span class="text-xs font-medium">Loading OpenBoard Web…</span></div></div>`;
+
+  (async () => {
+    try {
+      const res = await fetch('/api/auth/me', { credentials: 'same-origin', cache: 'no-store', headers: { Accept: 'application/json' } });
+      if (res.ok) {
+        const body = await res.json();
+        if (body && body.user) {
+          state.user = body.user;
+          await enterApp();
+          return;
+        }
+      }
+    } catch {
+      /* fall through to sign-in */
+    }
+    const hash = location.hash.replace(/^#\/?/, '');
+    showAuth(hash === 'signup' ? 'signup' : 'login');
+  })();
+
+  setInterval(updateSyncUI, 10000);
+})();

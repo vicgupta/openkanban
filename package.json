@@ -1,0 +1,22 @@
+{
+  "name": "openboard-web",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "description": "A hosted, multi-user project board with email/password accounts, built on Node + SQLite + Tailwind CSS",
+  "scripts": {
+    "start": "node server.mjs",
+    "dev": "node --watch server.mjs",
+    "build:css": "tailwindcss -i ./src/app.css -o ./public/styles.css --minify",
+    "watch:css": "tailwindcss -i ./src/app.css -o ./public/styles.css --watch",
+    "export-seed": "node scripts/export-openboard-seed.mjs",
+    "import-openboard": "node scripts/import-openboard.mjs"
+  },
+  "engines": {
+    "node": ">=22.5"
+  },
+  "devDependencies": {
+    "@tailwindcss/cli": "^4.3.5",
+    "tailwindcss": "^4.3.5"
+  }
+}

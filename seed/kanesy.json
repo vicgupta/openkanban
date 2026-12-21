@@ -1,0 +1,334 @@
+{
+  "version": 1,
+  "source": "OpenBoard",
+  "exportedAt": 1797895950721,
+  "projects": [
+    {
+      "key": "KAN",
+      "name": "Kanesy",
+      "notes": "",
+      "icon": "folder",
+      "color": "indigo",
+      "themeColors": "#3E63DD",
+      "themeMode": "auto",
+      "themeIntensity": 53,
+      "themeGrain": 38,
+      "lanes": [
+        {
+          "name": "Backlog",
+          "status": "backlog"
+        },
+        {
+          "name": "To Do",
+          "status": "todo"
+        },
+        {
+          "name": "In Progress",
+          "status": "doing"
+        },
+        {
+          "name": "Done",
+          "status": "done"
+        }
+      ],
+      "labels": [
+        {
+          "name": "Blog",
+          "color": "blue"
+        }
+      ],
+      "modules": [
+        {
+          "name": "Supporting content",
+          "description": "Blog posts that support the College Application Playbook"
+        }
+      ],
+      "tasks": [
+        {
+          "number": 5,
+          "title": "Common App essay prompts 2026–27: pillar post with examples",
+          "notes": "**Goal:** Create/refresh an annually updated Common App essay prompts + examples pillar post and link it to the College Application Playbook. Refresh by late July ahead of the Sep–Oct peak.\n\n**Primary keywords (US/mo):**\n- common app essay prompts (22,200)\n- common app essay (4,400)\n- common app essay examples (4,400)\n- common app essay word count (1,900)\n- common app essay prompts 2026-27 (880)\n- how to write the common app essay (480)",
+          "status": "todo",
+          "priority": "high",
+          "dueDate": null,
+          "lane": "To Do",
+          "laneStatus": "todo",
+          "module": "Supporting content",
+          "labels": [
+            "Blog"
+          ],
+          "completedAt": null,
+          "archivedAt": null,
+          "createdAt": 1797893960150,
+          "history": [
+            {
+              "at": 1797893960150,
+              "field": "created",
+              "oldValue": "",
+              "newValue": "To Do",
+              "actor": "cli"
+            },
+            {
+              "at": 1797893960150,
+              "field": "notes",
+              "oldValue": "",
+              "newValue": "**Goal:** Create/refresh an annually updated Common App essay prompts + examples pillar post and link it to the College Application Playbook. Refresh by late July ahead of the Sep–Oct peak.\n\n**Primary keywords (US/mo):**\n- common app essay prompts (22,200)\n- common app essay (4,400)\n- common app essay examples (4,400)\n- common app essay word count (1,900)\n- common app essay prompts 2026-27 (880)\n- how to write the common app essay (480)",
+              "actor": "cli"
+            },
+            {
+              "at": 1797893960150,
+              "field": "priority",
+              "oldValue": "No priority",
+              "newValue": "High",
+              "actor": "cli"
+            },
+            {
+              "at": 1797893960150,
+              "field": "module",
+              "oldValue": "",
+              "newValue": "Supporting content",
+              "actor": "cli"
+            },
+            {
+              "at": 1797893960150,
+              "field": "labels",
+              "oldValue": "",
+              "newValue": "Blog",
+              "actor": "cli"
+            },
+            {
+              "at": 1797894037201,
+              "field": "status",
+              "oldValue": "To Do",
+              "newValue": "Backlog",
+              "actor": ""
+            },
+            {
+              "at": 1797894089119,
+              "field": "status",
+              "oldValue": "Backlog",
+              "newValue": "To Do",
+              "actor": ""
+            }
+          ]
+        },
+        {
+          "number": 4,
+          "title": "Early Action vs Early Decision: comparison guide",
+          "notes": "**Goal:** Write the Early Action vs Early Decision comparison post and link it to the playbook's ED/EA worksheet.\n\n**Primary keywords (US/mo):**\n- early action vs early decision (27,100)\n- early decision vs early action (27,100)\n- early action vs regular decision (1,900)\n- reach target and safety schools (480)\n\n**Note:** Do not target \"early action vs early decision\" on the playbook product page — it belongs on this dedicated strategy post.",
+          "status": "todo",
+          "priority": "high",
+          "dueDate": null,
+          "lane": "To Do",
+          "laneStatus": "todo",
+          "module": "Supporting content",
+          "labels": [
+            "Blog"
+          ],
+          "completedAt": null,
+          "archivedAt": null,
+          "createdAt": 1797893960135,
+          "history": [
+            {
+              "at": 1797893960135,
+              "field": "created",
+              "oldValue": "",
+              "newValue": "To Do",
+              "actor": "cli"
+            },
+            {
+              "at": 1797893960135,
+              "field": "notes",
+              "oldValue": "",
+              "newValue": "**Goal:** Write the Early Action vs Early Decision comparison post and link it to the playbook's ED/EA worksheet.\n\n**Primary keywords (US/mo):**\n- early action vs early decision (27,100)\n- early decision vs early action (27,100)\n- early action vs regular decision (1,900)\n- reach target and safety schools (480)\n\n**Note:** Do not target \"early action vs early decision\" on the playbook product page — it belongs on this dedicated strategy post.",
+              "actor": "cli"
+            },
+            {
+              "at": 1797893960135,
+              "field": "priority",
+              "oldValue": "No priority",
+              "newValue": "High",
+              "actor": "cli"
+            },
+            {
+              "at": 1797893960135,
+              "field": "module",
+              "oldValue": "",
+              "newValue": "Supporting content",
+              "actor": "cli"
+            },
+            {
+              "at": 1797893960136,
+              "field": "labels",
+              "oldValue": "",
+              "newValue": "Blog",
+              "actor": "cli"
+            }
+          ]
+        },
+        {
+          "number": 3,
+          "title": "Why Us essay guide: examples and how to write one",
+          "notes": "**Goal:** Add a Why Us essay guide covering examples and how to write one; link it from the playbook's Supplemental essays section. School-specific pages (Michigan, NYU, USC, Yale, Columbia, Harvard, UPenn) are a later cluster.\n\n**Keywords (US/mo):**\n- supplemental essays (1,900)\n- why us essay examples (590)\n- how to write a why us essay (390)\n- why us essay (260)\n\n**Later cluster:** michigan supplemental essays (2,900); nyu/usc/yale/columbia supplemental essays (2,400 each); harvard/upenn supplemental essays (1,900 each).",
+          "status": "todo",
+          "priority": "high",
+          "dueDate": null,
+          "lane": "To Do",
+          "laneStatus": "todo",
+          "module": "Supporting content",
+          "labels": [
+            "Blog"
+          ],
+          "completedAt": null,
+          "archivedAt": null,
+          "createdAt": 1797893960119,
+          "history": [
+            {
+              "at": 1797893960119,
+              "field": "created",
+              "oldValue": "",
+              "newValue": "To Do",
+              "actor": "cli"
+            },
+            {
+              "at": 1797893960120,
+              "field": "notes",
+              "oldValue": "",
+              "newValue": "**Goal:** Add a Why Us essay guide covering examples and how to write one; link it from the playbook's Supplemental essays section. School-specific pages (Michigan, NYU, USC, Yale, Columbia, Harvard, UPenn) are a later cluster.\n\n**Keywords (US/mo):**\n- supplemental essays (1,900)\n- why us essay examples (590)\n- how to write a why us essay (390)\n- why us essay (260)\n\n**Later cluster:** michigan supplemental essays (2,900); nyu/usc/yale/columbia supplemental essays (2,400 each); harvard/upenn supplemental essays (1,900 each).",
+              "actor": "cli"
+            },
+            {
+              "at": 1797893960120,
+              "field": "priority",
+              "oldValue": "No priority",
+              "newValue": "High",
+              "actor": "cli"
+            },
+            {
+              "at": 1797893960120,
+              "field": "module",
+              "oldValue": "",
+              "newValue": "Supporting content",
+              "actor": "cli"
+            },
+            {
+              "at": 1797893960120,
+              "field": "labels",
+              "oldValue": "",
+              "newValue": "Blog",
+              "actor": "cli"
+            }
+          ]
+        },
+        {
+          "number": 2,
+          "title": "College resume template post with downloadable template",
+          "notes": "**Goal:** New post and downloadable college resume template, interlinked with the playbook's resume builder section.\n\n**Primary keyword (US/mo):**\n- college resume template (2,900)\n\n**Validation:** Volume is a Google Ads bucket from the 20 Dec 2026 pull — refresh before writing.",
+          "status": "todo",
+          "priority": "medium",
+          "dueDate": null,
+          "lane": "To Do",
+          "laneStatus": "todo",
+          "module": "Supporting content",
+          "labels": [
+            "Blog"
+          ],
+          "completedAt": null,
+          "archivedAt": null,
+          "createdAt": 1797893960102,
+          "history": [
+            {
+              "at": 1797893960103,
+              "field": "created",
+              "oldValue": "",
+              "newValue": "To Do",
+              "actor": "cli"
+            },
+            {
+              "at": 1797893960103,
+              "field": "notes",
+              "oldValue": "",
+              "newValue": "**Goal:** New post and downloadable college resume template, interlinked with the playbook's resume builder section.\n\n**Primary keyword (US/mo):**\n- college resume template (2,900)\n\n**Validation:** Volume is a Google Ads bucket from the 20 Dec 2026 pull — refresh before writing.",
+              "actor": "cli"
+            },
+            {
+              "at": 1797893960103,
+              "field": "priority",
+              "oldValue": "No priority",
+              "newValue": "Medium",
+              "actor": "cli"
+            },
+            {
+              "at": 1797893960103,
+              "field": "module",
+              "oldValue": "",
+              "newValue": "Supporting content",
+              "actor": "cli"
+            },
+            {
+              "at": 1797893960103,
+              "field": "labels",
+              "oldValue": "",
+              "newValue": "Blog",
+              "actor": "cli"
+            }
+          ]
+        },
+        {
+          "number": 1,
+          "title": "Brag sheet examples & template: broaden existing post",
+          "notes": "**Goal:** Broaden the existing brag sheet post toward the head term, add a downloadable template, and link to the College Application Playbook.\n\n**Primary keywords (US/mo):**\n- brag sheet (9,900)\n- brag sheet template (6,600)\n- brag sheet examples (2,400)\n- brag sheet for letter of recommendation template (2,400)\n- what is a brag sheet (1,300)\n- common app brag sheet (720)\n\n**Validation:** Volumes are Google Ads buckets from the 20 Dec 2026 pull — refresh before writing.",
+          "status": "todo",
+          "priority": "medium",
+          "dueDate": null,
+          "lane": "To Do",
+          "laneStatus": "todo",
+          "module": "Supporting content",
+          "labels": [
+            "Blog"
+          ],
+          "completedAt": null,
+          "archivedAt": null,
+          "createdAt": 1797893960081,
+          "history": [
+            {
+              "at": 1797893960081,
+              "field": "created",
+              "oldValue": "",
+              "newValue": "To Do",
+              "actor": "cli"
+            },
+            {
+              "at": 1797893960082,
+              "field": "notes",
+              "oldValue": "",
+              "newValue": "**Goal:** Broaden the existing brag sheet post toward the head term, add a downloadable template, and link to the College Application Playbook.\n\n**Primary keywords (US/mo):**\n- brag sheet (9,900)\n- brag sheet template (6,600)\n- brag sheet examples (2,400)\n- brag sheet for letter of recommendation template (2,400)\n- what is a brag sheet (1,300)\n- common app brag sheet (720)\n\n**Validation:** Volumes are Google Ads buckets from the 20 Dec 2026 pull — refresh before writing.",
+              "actor": "cli"
+            },
+            {
+              "at": 1797893960082,
+              "field": "priority",
+              "oldValue": "No priority",
+              "newValue": "Medium",
+              "actor": "cli"
+            },
+            {
+              "at": 1797893960082,
+              "field": "module",
+              "oldValue": "",
+              "newValue": "Supporting content",
+              "actor": "cli"
+            },
+            {
+              "at": 1797893960082,
+              "field": "labels",
+              "oldValue": "",
+              "newValue": "Blog",
+              "actor": "cli"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
