@@ -43,7 +43,26 @@ npm run import-openboard -- --email you@example.com --project KAN --replace
 
 ## Hosting for many users
 
-The app is a single Node process + one persistent SQLite file. It runs anywhere Node 24 (or 22.5+) runs.
+Two deployment targets ship in this repo:
+
+1. **Cloudflare Workers + D1** (live at <https://openkanban.vicgupta.workers.dev>) — serverless, no server to manage.
+2. **Docker / Node** — one Node process + one persistent SQLite file on any VPS or container platform.
+
+### Cloudflare Workers + D1
+
+The Worker version lives in `worker/index.mjs` (API, auth, routing) and `worker/db.mjs` (D1 schema, starter workspace, seed import). It serves the same `public/` frontend from Workers Static Assets and stores all data in the `openkanban-db` D1 database.
+
+```bash
+npx wrangler login
+npx wrangler d1 execute openkanban-db --remote --file=migrations/0001_init.sql
+npx wrangler deploy
+```
+
+- `wrangler.toml` binds the Worker name `openkanban`, the `openkanban-db` D1 database as `DB`, the `public/` assets as `ASSETS`, and sets `SEED_FIRST_USER = "kanesy"`.
+- The URL is `https://<worker-name>.<your-workers-dev-subdomain>.workers.dev` — here, `openkanban` + `vicgupta` → **https://openkanban.vicgupta.workers.dev**.
+- The first account to sign up receives the Kanesy seed (claimed atomically via the `meta` table); later accounts get the starter board. To create a fresh D1 database instead, run `npx wrangler d1 create openkanban-db` and paste the new `database_id` into `wrangler.toml`.
+- Workers has no Node `scrypt`, so the Worker uses **PBKDF2-SHA256 (100,000 iterations, per-user salt)** via Web Crypto. Login/signup rate limits are stored in D1 so they work across isolates.
+- `wrangler d1 execute openkanban-db --remote --command "DELETE FROM ..."` can reset the cloud database; list tables in dependency order when wiping.
 
 ### Docker
 
@@ -87,7 +106,7 @@ SQLite runs in WAL mode. For a consistent online backup use `sqlite3 data/app.sq
 
 ## Accounts and security
 
-- Passwords are hashed with `scrypt` (N=16384, r=8, p=1) and a per-user random salt. Plaintext passwords are never stored or logged.
+- Passwords are hashed with `scrypt` (N=16384, r=8, p=1) and a per-user random salt on Node, and PBKDF2-SHA256 (100,000 iterations, per-user random salt) via Web Crypto on Cloudflare Workers. Plaintext passwords are never stored or logged.
 - Sessions are random 256-bit tokens. Only their SHA-256 hash is stored in SQLite; the raw token lives in an `HttpOnly; SameSite=Lax` cookie (with `Secure` on HTTPS).
 - Signup and login are rate-limited per IP (and per email+IP for login).
 - Every task/project query is scoped to the signed-in account; other accounts get `404`.
@@ -101,8 +120,12 @@ Not included yet (would need external services): email verification, password re
 ## Project layout
 
 ```
-server.mjs                     HTTP server, auth, API, static + security headers
-db.mjs                         SQLite schema, starter workspace, seed import
+server.mjs                     Node HTTP server, auth, API, static + security headers
+db.mjs                         Node SQLite schema, starter workspace, seed import
+worker/index.mjs               Cloudflare Worker entry (API, auth, routing, asset fallback)
+worker/db.mjs                  D1 schema + workspace helpers for the Worker
+migrations/0001_init.sql       D1 schema migration
+wrangler.toml                  Cloudflare Worker + D1 + assets configuration
 src/app.css                    Tailwind v4 source (tokens + component classes)
 public/index.html              App shell + SVG icon sprite
 public/app.js                  Client app (auth, views, panel, modals, DnD, polling)

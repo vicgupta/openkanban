@@ -10,7 +10,9 @@
     "build:css": "tailwindcss -i ./src/app.css -o ./public/styles.css --minify",
     "watch:css": "tailwindcss -i ./src/app.css -o ./public/styles.css --watch",
     "export-seed": "node scripts/export-openboard-seed.mjs",
-    "import-openboard": "node scripts/import-openboard.mjs"
+    "import-openboard": "node scripts/import-openboard.mjs",
+    "deploy:cf": "wrangler deploy",
+    "db:migrate:cf": "wrangler d1 execute openkanban-db --remote --file=migrations/0001_init.sql"
   },
   "engines": {
     "node": ">=22.5"
