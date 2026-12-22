@@ -1,7 +1,7 @@
 {
   "version": 1,
   "source": "OpenBoard",
-  "exportedAt": 1797895950721,
+  "exportedAt": 1797900555558,
   "projects": [
     {
       "key": "KAN",
@@ -37,7 +37,7 @@
           "color": "blue"
         }
       ],
-      "modules": [
+      "groups": [
         {
           "name": "Supporting content",
           "description": "Blog posts that support the College Application Playbook"
@@ -53,7 +53,7 @@
           "dueDate": null,
           "lane": "To Do",
           "laneStatus": "todo",
-          "module": "Supporting content",
+          "group": "Supporting content",
           "labels": [
             "Blog"
           ],
@@ -121,7 +121,7 @@
           "dueDate": null,
           "lane": "To Do",
           "laneStatus": "todo",
-          "module": "Supporting content",
+          "group": "Supporting content",
           "labels": [
             "Blog"
           ],
@@ -175,7 +175,7 @@
           "dueDate": null,
           "lane": "To Do",
           "laneStatus": "todo",
-          "module": "Supporting content",
+          "group": "Supporting content",
           "labels": [
             "Blog"
           ],
@@ -229,7 +229,7 @@
           "dueDate": null,
           "lane": "To Do",
           "laneStatus": "todo",
-          "module": "Supporting content",
+          "group": "Supporting content",
           "labels": [
             "Blog"
           ],
@@ -283,7 +283,7 @@
           "dueDate": null,
           "lane": "To Do",
           "laneStatus": "todo",
-          "module": "Supporting content",
+          "group": "Supporting content",
           "labels": [
             "Blog"
           ],

@@ -15,17 +15,18 @@ Every account's board data lives in its **own SQLite database** — never in sha
 
 - The shared board engine is `board.mjs`; both Node and the Durable Object run it through a tiny synchronous adapter.
 - On Node, `openUserDatabase()` opens `data/users/<user-uuid>.sqlite` (plus the usual `-wal`/`-shm` sidecars) only for the signed-in user's requests, creates the board schema on first use, and closes it after. User IDs come from the server-side session, never from request input.
-- On Cloudflare, the Worker looks up the user's Durable Object with `env.USER_BOARD.get(env.USER_BOARD.idFromName(userId))`; that object's SQLite database holds only that user's projects, lanes, labels, modules, tasks, and history.
+- On Cloudflare, the Worker looks up the user's Durable Object with `env.USER_BOARD.get(env.USER_BOARD.idFromName(userId))`; that object's SQLite database holds only that user's projects, lanes, labels, groups, tasks, and history.
 - The central databases hold only login/session/rate-limit records (and the one-time first-account claim flag).
 
 ## Features
 
 - **Email/password accounts** — sign up, sign in, sign out, 30-day sessions, rate-limited login, CSRF origin checks, security headers. Passwords use `scrypt` on Node and PBKDF2-SHA256 (100,000 iterations) on Workers.
-- **Editable board** — create spaces/tasks/labels/modules; edit title, Markdown notes, lane, priority, module, due date, labels; drag cards between lanes on desktop; archive/restore; delete with confirmation; History on every task.
-- **Views** — Board, List, Modules, Labels; search (`⌘K`) and label/module/archived filters.
+- **Editable board** — create spaces/tasks/labels/groups; edit title, Markdown notes, lane, priority, group, due date, labels; drag cards between lanes on desktop; archive/restore; delete with confirmation; History on every task.
+- **Views** — Board, List, Groups, Labels; search (`⌘K`) and label/group/archived filters.
 - **Tailwind CSS v4** — compiled ahead of time into `public/styles.css`; no CDN and no runtime CSS framework.
 - **Tight desktop UI** — 224 px sidebar, 48 px top bar, 40 px filter bar, full-height lanes with internal scroll.
 - **Responsive** — mobile drawer navigation, snap-scrolling lanes, stacked card list on phones, full-width task panel, split auth layout on desktop.
+- **Groups** — group related tasks inside a space to track progress together (like an epic or content series); SQL tables/columns keep the older `module` / `module_id` names for backward compatibility.
 - **Light & dark theme** — dark mode uses the **Night Owl** palette (navy `#011627`, `#d6deeb` text, with blue `#82aaff`, cyan `#7fdbca`, purple `#c792ea`, green `#addb67`, orange `#f78c6c`, yellow `#ecc48d`, and red `#ef5350` accents; spaces and labels map to their nearest Night Owl color). Switch with the sun/moon icon beside **Sign out** (and on the auth screen). Follows your OS preference until you choose; your choice is saved in `localStorage` and applied before first paint by `public/theme.js`.
 - **Kanesy seed** — the first account on a fresh deployment receives your Kanesy board (from `seed/kanesy.json`); later accounts get a starter "My Board" space.
 
@@ -56,7 +57,7 @@ Environment variables:
 
 ## Importing your OpenBoard data
 
-Kanesy's tasks, labels, module, and history were exported from the local OpenBoard database into `seed/kanesy.json`. To refresh that snapshot or import it into an existing account:
+Kanesy's tasks, labels, group, and history were exported from the local OpenBoard database into `seed/kanesy.json`. To refresh that snapshot or import it into an existing account:
 
 ```bash
 npm run export-seed
@@ -156,13 +157,13 @@ Public:
 
 Authenticated (session cookie, scoped to the signed-in user's own SQLite database):
 
-- `GET /api/board` — spaces with lanes, labels, modules, tasks (including archived), and history
+- `GET /api/board` — spaces with lanes, labels, groups, tasks (including archived), and history
 - `POST /api/projects` `{ name, color? }`
-- `POST /api/projects/:id/tasks` `{ title, notes?, laneId?, priority?, moduleId?, labelIds?, dueDate? }`
-- `PATCH /api/tasks/:id` — any of title, notes, laneId, priority, moduleId, labelIds, dueDate
+- `POST /api/projects/:id/tasks` `{ title, notes?, laneId?, priority?, groupId?, labelIds?, dueDate? }`
+- `PATCH /api/tasks/:id` — any of title, notes, laneId, priority, groupId, labelIds, dueDate
 - `POST /api/tasks/:id/archive` · `POST /api/tasks/:id/restore` · `DELETE /api/tasks/:id`
 - `POST /api/projects/:id/labels` `{ name, color? }`
-- `POST /api/projects/:id/modules` `{ name, description? }`
+- `POST /api/projects/:id/groups` `{ name, description? }`
 
 ## Keyboard shortcuts
 

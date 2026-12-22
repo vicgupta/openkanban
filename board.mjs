@@ -1,4 +1,6 @@
 // Shared board engine for OpenKanban.
+// Feature note: what the UI calls a "Group" is stored in SQLite tables/columns named
+// `module` / `module_id` for backward compatibility with existing databases and Durable Objects.
 // Runs synchronously on top of a tiny adapter so the same code powers:
 //   - Node: one SQLite file per user (via node:sqlite)
 //   - Cloudflare Workers: one SQLite-backed Durable Object per user
@@ -249,10 +251,10 @@ function resolveLane(db, projectId, laneId, { allowDefault = false } = {}) {
   return lane;
 }
 
-function resolveModule(db, projectId, moduleId) {
-  if (moduleId === undefined || moduleId === null || moduleId === '') return null;
-  const mod = db.get('SELECT * FROM module WHERE id = ? AND project_id = ?', [String(moduleId), projectId]);
-  if (!mod) throw new BoardError(400, 'That module does not exist in this space.');
+function resolveGroup(db, projectId, groupId) {
+  if (groupId === undefined || groupId === null || groupId === '') return null;
+  const mod = db.get('SELECT * FROM module WHERE id = ? AND project_id = ?', [String(groupId), projectId]);
+  if (!mod) throw new BoardError(400, 'That group does not exist in this space.');
   return mod;
 }
 
@@ -278,13 +280,13 @@ export function readBoard(db) {
   const out = projects.map((p) => {
     const lanes = db.all('SELECT id, name, status, sort_order FROM lane WHERE project_id = ? ORDER BY sort_order', [p.id]);
     const labels = db.all('SELECT id, name, color, sort_order FROM label WHERE project_id = ? ORDER BY sort_order', [p.id]);
-    const modules = db.all('SELECT id, name, description, sort_order FROM module WHERE project_id = ? ORDER BY sort_order', [p.id]);
+    const groups = db.all('SELECT id, name, description, sort_order FROM module WHERE project_id = ? ORDER BY sort_order', [p.id]);
     const tasks = db.all('SELECT id, lane_id, number, title, notes, priority, due_date, sort_order, created_at, completed_at, archived_at, module_id FROM task WHERE project_id = ? ORDER BY sort_order, number', [p.id]);
     const taskLabelRows = db.all('SELECT tl.task_id, tl.label_id FROM task_label tl JOIN task t ON t.id = tl.task_id WHERE t.project_id = ?', [p.id]);
     const historyRows = db.all('SELECT h.seq, h.task_id, h.at, h.actor, h.field, h.old_value, h.new_value FROM task_history h JOIN task t ON t.id = h.task_id WHERE t.project_id = ? ORDER BY h.seq', [p.id]);
 
     const labelById = new Map(labels.map((l) => [l.id, l]));
-    const moduleById = new Map(modules.map((m) => [m.id, m]));
+    const groupById = new Map(groups.map((m) => [m.id, m]));
     const laneById = new Map(lanes.map((l) => [l.id, l]));
     const labelsByTask = new Map();
     for (const row of taskLabelRows) {
@@ -314,9 +316,9 @@ export function readBoard(db) {
       createdAt: p.created_at,
       lanes: lanes.map((l) => ({ id: l.id, name: l.name, status: l.status })),
       labels: labels.map((l) => ({ id: l.id, name: l.name, color: l.color })),
-      modules: modules.map((m) => ({ id: m.id, name: m.name, description: m.description || '' })),
+      groups: groups.map((m) => ({ id: m.id, name: m.name, description: m.description || '' })),
       tasks: tasks.map((t) => {
-        const mod = t.module_id ? moduleById.get(t.module_id) : null;
+        const group = t.module_id ? groupById.get(t.module_id) : null;
         const lane = laneById.get(t.lane_id) || null;
         return {
           id: t.id,
@@ -331,8 +333,8 @@ export function readBoard(db) {
           createdAt: t.created_at,
           completedAt: t.completed_at || null,
           archivedAt: t.archived_at || null,
-          moduleId: t.module_id || null,
-          moduleName: mod ? mod.name : null,
+          groupId: t.module_id || null,
+          groupName: group ? group.name : null,
           labels: (labelsByTask.get(t.id) || []).map((id) => labelById.get(id)).filter(Boolean).map((l) => ({ id: l.id, name: l.name, color: l.color })),
           history: historyByTask.get(t.id) || [],
         };
@@ -390,21 +392,21 @@ export function createLabel(db, projectId, input) {
   });
 }
 
-function insertModule(db, projectId, { name, description = '' }) {
+function insertGroup(db, projectId, { name, description = '' }) {
   const sort = (db.get('SELECT COALESCE(MAX(sort_order), -1) AS m FROM module WHERE project_id = ?', [projectId])?.m ?? -1) + 1;
   const id = crypto.randomUUID();
   db.run('INSERT INTO module (id, project_id, name, description, sort_order) VALUES (?, ?, ?, ?, ?)', [id, projectId, name, description, sort]);
   return { id, name, description };
 }
 
-export function createModule(db, projectId, input) {
+export function createGroup(db, projectId, input) {
   const project = getProjectRow(db, projectId);
-  const name = cleanName(input.name, { required: true, max: 80, label: 'Module name' });
+  const name = cleanName(input.name, { required: true, max: 80, label: 'Group name' });
   const description = cleanName(input.description, { required: false, max: 500, label: 'Description' });
   return db.transaction(() => {
     const dup = db.get('SELECT id FROM module WHERE project_id = ? AND lower(name) = lower(?)', [project.id, name]);
-    if (dup) throw new BoardError(409, 'A module with that name already exists in this space.');
-    return insertModule(db, project.id, { name, description });
+    if (dup) throw new BoardError(409, 'A group with that name already exists in this space.');
+    return insertGroup(db, project.id, { name, description });
   });
 }
 
@@ -421,7 +423,7 @@ export function createTask(db, projectId, body, actor = 'web') {
 
   return db.transaction(() => {
     const lane = resolveLane(db, project.id, body.laneId, { allowDefault: true });
-    const moduleRow = resolveModule(db, project.id, body.moduleId ?? null);
+    const groupRow = resolveGroup(db, project.id, body.groupId ?? null);
     const labelRows = resolveLabels(db, project.id, body.labelIds ?? []);
     const number = (db.get('SELECT COALESCE(MAX(number), 0) AS m FROM task WHERE project_id = ?', [project.id])?.m ?? 0) + 1;
     const sort = (db.get('SELECT COALESCE(MAX(sort_order), -1) AS m FROM task WHERE project_id = ?', [project.id])?.m ?? -1) + 1;
@@ -430,14 +432,14 @@ export function createTask(db, projectId, body, actor = 'web') {
     db.run(`
       INSERT INTO task (id, project_id, lane_id, number, title, notes, priority, due_date, sort_order, created_at, completed_at, module_id)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `, [taskId, project.id, lane.id, number, title, notes, priority, dueDate, sort, now, lane.status === 'done' ? now : null, moduleRow ? moduleRow.id : null]);
+    `, [taskId, project.id, lane.id, number, title, notes, priority, dueDate, sort, now, lane.status === 'done' ? now : null, groupRow ? groupRow.id : null]);
     for (const label of labelRows) {
       db.run('INSERT OR IGNORE INTO task_label (task_id, label_id) VALUES (?, ?)', [taskId, label.id]);
     }
     addHistory(db, taskId, actor, now, 'created', '', lane.name);
     if (notes.trim()) addHistory(db, taskId, actor, now + 1, 'notes', '', shortText(notes));
     if (priority !== 'none') addHistory(db, taskId, actor, now + 1, 'priority', 'No priority', PRIORITY_LABELS[priority]);
-    if (moduleRow) addHistory(db, taskId, actor, now + 1, 'module', '', moduleRow.name);
+    if (groupRow) addHistory(db, taskId, actor, now + 1, 'group', '', groupRow.name);
     if (labelRows.length) addHistory(db, taskId, actor, now + 1, 'labels', '', labelRows.map((l) => l.name).join(', '));
     return { task: { id: taskId, displayId: `${project.key}-${number}`, number } };
   });
@@ -449,7 +451,7 @@ export function updateTask(db, taskId, body, actor = 'web') {
 
   return db.transaction(() => {
     const oldLane = db.get('SELECT * FROM lane WHERE id = ?', [task.lane_id]);
-    const oldModule = task.module_id ? db.get('SELECT * FROM module WHERE id = ?', [task.module_id]) : null;
+    const oldGroup = task.module_id ? db.get('SELECT * FROM module WHERE id = ?', [task.module_id]) : null;
     const oldLabels = db.all('SELECT l.id, l.name FROM task_label tl JOIN label l ON l.id = tl.label_id WHERE tl.task_id = ? ORDER BY l.sort_order', [task.id]);
 
     const updates = {};
@@ -486,12 +488,12 @@ export function updateTask(db, taskId, body, actor = 'web') {
         history.push(['status', oldLane ? oldLane.name : '', lane.name]);
       }
     }
-    if (Object.hasOwn(body, 'moduleId')) {
-      const mod = resolveModule(db, project.id, body.moduleId);
-      const newId = mod ? mod.id : null;
+    if (Object.hasOwn(body, 'groupId')) {
+      const group = resolveGroup(db, project.id, body.groupId);
+      const newId = group ? group.id : null;
       if (newId !== (task.module_id || null)) {
         updates.module_id = newId;
-        history.push(['module', oldModule ? oldModule.name : '', mod ? mod.name : '']);
+        history.push(['group', oldGroup ? oldGroup.name : '', group ? group.name : '']);
       }
     }
     if (Object.hasOwn(body, 'labelIds')) {
@@ -586,14 +588,14 @@ export function createStarterWorkspace(db) {
         lane: 'todo',
         priority: 'medium',
         label: false,
-        notes: 'Open any card to write Markdown notes, set a priority, module, and due date.\n\nEvery change is kept in **History** on the task panel.',
+        notes: 'Open any card to write Markdown notes, set a priority, group, and due date.\n\nEvery change is kept in **History** on the task panel.',
       },
       {
         title: 'Create a space for your next project',
         lane: 'backlog',
         priority: 'low',
         label: false,
-        notes: 'Use **New space** in the sidebar to keep projects apart. Each space gets its own board, lanes, labels, modules, and accent color.',
+        notes: 'Use **New space** in the sidebar to keep projects apart. Each space gets its own board, lanes, labels, groups, and accent color.',
       },
     ];
 
@@ -678,13 +680,14 @@ export function importProjects(db, projects, { replace = false, actorFallback = 
         labelByName.set(labelName.toLowerCase(), { id, name: labelName });
       });
 
-      const moduleByName = new Map();
-      (Array.isArray(sp.modules) ? sp.modules : []).forEach((mod, i) => {
+      const groupByName = new Map();
+      const groupSeed = Array.isArray(sp.groups) ? sp.groups : (Array.isArray(sp.modules) ? sp.modules : []);
+      groupSeed.forEach((mod, i) => {
         const modName = String(mod.name || '').trim().slice(0, 80);
         if (!modName) return;
         const id = crypto.randomUUID();
         db.run('INSERT INTO module (id, project_id, name, description, sort_order) VALUES (?, ?, ?, ?, ?)', [id, projectId, modName, String(mod.description || '').slice(0, 1000), i]);
-        moduleByName.set(modName.toLowerCase(), { id, name: modName });
+        groupByName.set(modName.toLowerCase(), { id, name: modName });
       });
 
       const rawTasks = Array.isArray(sp.tasks) ? sp.tasks : [];
@@ -713,7 +716,8 @@ export function importProjects(db, projects, { replace = false, actorFallback = 
         const completedAt = Number.isFinite(t.completedAt) ? t.completedAt : (status === 'done' ? createdAt : null);
         const archivedAt = Number.isFinite(t.archivedAt) ? t.archivedAt : null;
         const taskId = crypto.randomUUID();
-        const mod = t.module ? moduleByName.get(String(t.module).toLowerCase()) : null;
+        const groupName = t.group || t.module;
+        const mod = groupName ? groupByName.get(String(groupName).toLowerCase()) : null;
 
         db.run(`
           INSERT INTO task (id, project_id, lane_id, number, title, notes, priority, due_date, sort_order, created_at, completed_at, archived_at, module_id)

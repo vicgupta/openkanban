@@ -12,7 +12,7 @@ import { DurableObject } from 'cloudflare:workers';
 import seedFile from '../seed/kanesy.json';
 import { ensureSchema } from './db.mjs';
 import {
-  BoardError, ensureBoardSchema, readBoard, createProject, createLabel, createModule,
+  BoardError, ensureBoardSchema, readBoard, createProject, createLabel, createGroup,
   createTask, updateTask, archiveTask, deleteTask, createStarterWorkspace, importProjects,
 } from '../board.mjs';
 
@@ -344,8 +344,8 @@ export class UserBoard extends DurableObject {
         return { project: createProject(this.db, b) };
       case 'create-label':
         return { label: createLabel(this.db, b.projectId, b) };
-      case 'create-module':
-        return { module: createModule(this.db, b.projectId, b) };
+      case 'create-group':
+        return { group: createGroup(this.db, b.projectId, b) };
       case 'create-task':
         return createTask(this.db, b.projectId, b, b.actor || 'web');
       case 'update-task':
@@ -490,10 +490,10 @@ async function handleCreateLabel(request, env, projectId) {
   return json(result, 201);
 }
 
-async function handleCreateModule(request, env, projectId) {
+async function handleCreateGroup(request, env, projectId) {
   const user = requireUser(request);
   const body = await readJsonBody(request);
-  const result = await callUserBoard(env, user.id, 'create-module', { ...body, projectId });
+  const result = await callUserBoard(env, user.id, 'create-group', { ...body, projectId });
   return json(result, 201);
 }
 
@@ -528,7 +528,7 @@ async function handleDeleteTask(request, env, taskId) {
 /* ------------------------------------------------------------------ */
 
 const TASK_ROUTE = /^\/api\/tasks\/([^/]+)(?:\/(archive|restore))?$/;
-const PROJECT_CHILD_ROUTE = /^\/api\/projects\/([^/]+)\/(tasks|labels|modules)$/;
+const PROJECT_CHILD_ROUTE = /^\/api\/projects\/([^/]+)\/(tasks|labels|groups)$/;
 
 async function handleApi(request, env, url) {
   await ensureSchema(env);
@@ -555,7 +555,7 @@ async function handleApi(request, env, url) {
   if (match) {
     if (match[2] === 'tasks' && method === 'POST') return handleCreateTask(request, env, match[1]);
     if (match[2] === 'labels' && method === 'POST') return handleCreateLabel(request, env, match[1]);
-    if (match[2] === 'modules' && method === 'POST') return handleCreateModule(request, env, match[1]);
+    if (match[2] === 'groups' && method === 'POST') return handleCreateGroup(request, env, match[1]);
   }
 
   match = pathname.match(TASK_ROUTE);

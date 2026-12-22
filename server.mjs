@@ -16,7 +16,7 @@ import { fileURLToPath } from 'node:url';
 
 import { openAuthDatabase, adaptSqlite, openUserDatabase } from './db.mjs';
 import {
-  BoardError, readBoard, createProject, createLabel, createModule, createTask, updateTask,
+  BoardError, readBoard, createProject, createLabel, createGroup, createTask, updateTask,
   archiveTask, deleteTask, createStarterWorkspace, importProjects,
 } from './board.mjs';
 
@@ -412,11 +412,11 @@ async function handleCreateLabel(req, res) {
   sendJson(res, 201, { label });
 }
 
-async function handleCreateModule(req, res) {
+async function handleCreateGroup(req, res) {
   const user = requireUser(req);
   const body = await readJsonBody(req);
-  const moduleRow = withUserDb(user.id, (userDb) => createModule(userDb, req.params.id, body));
-  sendJson(res, 201, { module: moduleRow });
+  const groupRow = withUserDb(user.id, (userDb) => createGroup(userDb, req.params.id, body));
+  sendJson(res, 201, { group: groupRow });
 }
 
 async function handleCreateTask(req, res) {
@@ -506,7 +506,7 @@ const CSP = [
 /* ------------------------------------------------------------------ */
 
 const TASK_ROUTE = /^\/api\/tasks\/([^/]+)(?:\/(archive|restore))?$/;
-const PROJECT_CHILD_ROUTE = /^\/api\/projects\/([^/]+)\/(tasks|labels|modules)$/;
+const PROJECT_CHILD_ROUTE = /^\/api\/projects\/([^/]+)\/(tasks|labels|groups)$/;
 
 async function handleApi(req, res, url) {
   const { pathname } = url;
@@ -555,8 +555,8 @@ async function handleApi(req, res, url) {
       await handleCreateLabel(req, res);
       return;
     }
-    if (match[2] === 'modules' && method === 'POST') {
-      await handleCreateModule(req, res);
+    if (match[2] === 'groups' && method === 'POST') {
+      await handleCreateGroup(req, res);
       return;
     }
   }

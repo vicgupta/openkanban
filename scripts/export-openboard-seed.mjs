@@ -75,7 +75,7 @@ for (const p of projects) {
       dueDate: t.due_date || null,
       lane: lane ? lane.name : null,
       laneStatus: lane ? lane.status : t.status,
-      module: mod ? mod.name : null,
+      group: mod ? mod.name : null,
       labels: (labelsByTask.get(t.id) || []).map((id) => labelById.get(id)?.name).filter(Boolean),
       completedAt: t.completed_at || null,
       archivedAt: t.archived_at || null,
@@ -96,7 +96,7 @@ for (const p of projects) {
     themeGrain: p.theme_grain ?? 0,
     lanes: pLanes.map((l) => ({ name: l.name, status: l.status })),
     labels: pLabels.map((l) => ({ name: l.name, color: l.color })),
-    modules: pModules.map((m) => ({ name: m.name, description: m.description || '' })),
+    groups: pModules.map((m) => ({ name: m.name, description: m.description || '' })),
     tasks: pTasks,
   });
 }

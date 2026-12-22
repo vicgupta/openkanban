@@ -424,7 +424,7 @@
     background: var(--lab);
   }
 
-  .chip-module {
+  .chip-group {
     @apply border border-line bg-surface-2 font-medium text-ink-2;
   }
 

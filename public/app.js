@@ -2,8 +2,13 @@
 
 const $ = (sel, root = document) => root.querySelector(sel);
 
-const VIEWS = ['board', 'list', 'modules', 'labels'];
-const VIEW_LABELS = { board: 'Board', list: 'List', modules: 'Modules', labels: 'Labels' };
+const VIEWS = ['board', 'list', 'groups', 'labels'];
+const VIEW_LABELS = { board: 'Board', list: 'List', groups: 'Groups', labels: 'Labels' };
+
+function normalizeView(raw) {
+  if (raw === 'modules') return 'groups';
+  return VIEWS.includes(raw) ? raw : 'board';
+}
 const STATUS_ORDER = ['backlog', 'todo', 'doing', 'done'];
 const STATUS_HEX = { backlog: '#7c88a1', todo: 'var(--color-accent)', doing: '#d97706', done: '#1a9a6c' };
 const PRIORITY_LABELS = { urgent: 'Urgent', high: 'High', medium: 'Medium', low: 'Low', none: '' };
@@ -64,7 +69,7 @@ const state = {
   projectId: null,
   query: '',
   labels: new Set(),
-  moduleId: null,
+  groupId: null,
   showArchived: false,
   selectedTaskId: null,
   panelOpen: false,
@@ -286,14 +291,14 @@ function matchesQuery(task, rawQuery) {
   const terms = String(rawQuery || '').toLowerCase().split(/\s+/).filter(Boolean);
   if (!terms.length) return true;
   const hay = [
-    task.displayId, task.title, task.notes, task.moduleName || '', task.priority,
+    task.displayId, task.title, task.notes, task.groupName || '', task.priority,
     ...task.labels.map((l) => l.name),
   ].join(' ').toLowerCase();
   return terms.every((term) => hay.includes(term));
 }
 
 function filtersActive() {
-  return Boolean(state.query.trim() || state.labels.size || state.moduleId);
+  return Boolean(state.query.trim() || state.labels.size || state.groupId);
 }
 
 function searchTasks(project) {
@@ -309,7 +314,7 @@ function visibleTasks(project) {
   return scopeTasks(project).filter((t) => {
     if (!matchesQuery(t, state.query)) return false;
     if (labelIds.length && !labelIds.every((id) => t.labels.some((l) => l.id === id))) return false;
-    if (state.moduleId && t.moduleId !== state.moduleId) return false;
+    if (state.groupId && t.groupId !== state.groupId) return false;
     return true;
   });
 }
@@ -448,8 +453,8 @@ function labelChipHtml(label) {
   return `<span class="chip chip-label" data-label-color="${esc(label.color)}" style="--lab:${labelColor(label)}">${esc(label.name)}</span>`;
 }
 
-function moduleChipHtml(name) {
-  return `<span class="chip chip-module">${icon('modules')}${esc(name)}</span>`;
+function groupChipHtml(name) {
+  return `<span class="chip chip-group">${icon('groups')}${esc(name)}</span>`;
 }
 
 function statusPill(project, task) {
@@ -783,7 +788,7 @@ function renderSidebar() {
   const openCount = project ? activeTasks(project).filter((t) => t.status !== 'done').length : 0;
   const items = [
     { view: 'board', label: 'Board', icon: 'board', count: openCount },
-    { view: 'modules', label: 'Modules', icon: 'modules', count: project ? project.modules.length : 0 },
+    { view: 'groups', label: 'Groups', icon: 'groups', count: project ? project.groups.length : 0 },
     { view: 'labels', label: 'Labels', icon: 'labels', count: project ? project.labels.length : 0 },
   ];
   $('#nav').innerHTML = items.map((it) => {
@@ -844,16 +849,16 @@ function renderToolbar() {
   }
   toolbar.classList.remove('hidden');
 
-  if (state.view === 'modules' || state.view === 'labels') {
-    const isModules = state.view === 'modules';
-    const count = isModules ? project.modules.length : project.labels.length;
+  if (state.view === 'groups' || state.view === 'labels') {
+    const isGroups = state.view === 'groups';
+    const count = isGroups ? project.groups.length : project.labels.length;
     const total = activeTasks(project).length;
     const matching = searchTasks(project).length;
     const q = state.query.trim();
-    const meta = q ? `${matching} of ${total} ${plural(total, 'task')} match` : `${count} ${plural(count, isModules ? 'module' : 'label')}`;
+    const meta = q ? `${matching} of ${total} ${plural(total, 'task')} match` : `${count} ${plural(count, isGroups ? 'group' : 'label')}`;
     toolbar.innerHTML = `
       <span class="text-[11.5px] text-muted tabular-nums">${meta}</span>
-      <button type="button" class="btn btn-primary btn-sm ml-auto" data-action="${isModules ? 'new-module' : 'new-label'}">${icon('plus')}${isModules ? 'New module' : 'New label'}</button>`;
+      <button type="button" class="btn btn-primary btn-sm ml-auto" data-action="${isGroups ? 'new-group' : 'new-label'}">${icon('plus')}${isGroups ? 'New group' : 'New label'}</button>`;
     return;
   }
 
@@ -871,14 +876,14 @@ function renderToolbar() {
     </button>`);
   }
 
-  if (project.modules.length) {
-    const opts = project.modules.map((m) => {
-      const count = scope.filter((t) => t.moduleId === m.id).length;
-      return `<option value="${esc(m.id)}"${state.moduleId === m.id ? ' selected' : ''}>${esc(m.name)} (${count})</option>`;
+  if (project.groups.length) {
+    const opts = project.groups.map((m) => {
+      const count = scope.filter((t) => t.groupId === m.id).length;
+      return `<option value="${esc(m.id)}"${state.groupId === m.id ? ' selected' : ''}>${esc(m.name)} (${count})</option>`;
     }).join('');
     parts.push(`<span class="relative inline-flex items-center">
-      <select id="module-select" aria-label="Filter by module" class="h-7 cursor-pointer appearance-none rounded-full border ${state.moduleId ? 'border-accent/45 bg-accent/10 text-accent-ink' : 'border-line bg-surface/75 text-ink-2 hover:border-line-strong'} pl-2.5 pr-7 text-[11.5px] font-semibold outline-none transition focus:border-accent focus:ring-2 focus:ring-accent/15">
-        <option value="">All modules</option>${opts}
+      <select id="group-select" aria-label="Filter by group" class="h-7 cursor-pointer appearance-none rounded-full border ${state.groupId ? 'border-accent/45 bg-accent/10 text-accent-ink' : 'border-line bg-surface/75 text-ink-2 hover:border-line-strong'} pl-2.5 pr-7 text-[11.5px] font-semibold outline-none transition focus:border-accent focus:ring-2 focus:ring-accent/15">
+        <option value="">All groups</option>${opts}
       </select>
       <span class="pointer-events-none absolute right-2 text-muted">${icon('chevron', 'h-3 w-3')}</span>
     </span>`);
@@ -920,7 +925,7 @@ function cardHtml(task, index) {
   const draggable = !task.archivedAt && !state.showArchived;
   const foot = [
     ...task.labels.map(labelChipHtml),
-    task.moduleName ? moduleChipHtml(task.moduleName) : '',
+    task.groupName ? groupChipHtml(task.groupName) : '',
   ].join('');
   return `<article class="card animate-card-in${open ? ' is-open' : ''}" role="button" tabindex="0" data-action="open-task" data-task-id="${esc(task.id)}"${draggable ? ' draggable="true"' : ''} style="animation-delay:${Math.min(index, 8) * 30}ms" aria-label="${esc(task.displayId)}: ${esc(task.title)}${task.archivedAt ? ' (archived)' : ''}">
     <span class="flex items-center justify-between gap-1">
@@ -971,7 +976,7 @@ function listHtml(project, tasks) {
       <span class="ml-auto">${prioHtml(t.priority)}</span>
     </span>
     <span class="mt-1.5 font-display text-[13.5px] font-semibold leading-snug tracking-[-0.01em] text-ink">${esc(t.title)}</span>
-    ${(t.labels.length || t.moduleName) ? `<span class="mt-2 flex flex-wrap items-center gap-1">${t.labels.map(labelChipHtml).join('')}${t.moduleName ? moduleChipHtml(t.moduleName) : ''}</span>` : ''}
+    ${(t.labels.length || t.groupName) ? `<span class="mt-2 flex flex-wrap items-center gap-1">${t.labels.map(labelChipHtml).join('')}${t.groupName ? groupChipHtml(t.groupName) : ''}</span>` : ''}
   </button>`).join('');
 
   const rows = tasks.map((t) => `<tr tabindex="0" data-action="open-task" data-task-id="${esc(t.id)}" class="cursor-pointer transition hover:bg-surface-2 focus-visible:outline-offset-[-2px] ${open(t) ? 'bg-accent/[0.06]' : ''} [&:last-child>td]:border-b-0" aria-label="Open ${esc(t.displayId)}: ${esc(t.title)}">
@@ -983,7 +988,7 @@ function listHtml(project, tasks) {
     </td>
     <td class="border-b border-row-line px-3 py-2.5 align-middle">${statusPill(project, t)}</td>
     <td class="border-b border-row-line px-3 py-2.5 align-middle">${prioHtml(t.priority) || '<span class="text-muted/50">—</span>'}</td>
-    <td class="hidden border-b border-row-line px-3 py-2.5 align-middle lg:table-cell">${t.moduleName ? `<span class="text-xs text-muted">${esc(t.moduleName)}</span>` : '<span class="text-muted/50">—</span>'}</td>
+    <td class="hidden border-b border-row-line px-3 py-2.5 align-middle lg:table-cell">${t.groupName ? `<span class="text-xs text-muted">${esc(t.groupName)}</span>` : '<span class="text-muted/50">—</span>'}</td>
     <td class="hidden border-b border-row-line px-3 py-2.5 pr-4 align-middle xl:table-cell">${t.labels.length ? `<div class="flex flex-wrap items-center gap-1">${t.labels.map(labelChipHtml).join('')}</div>` : '<span class="text-muted/50">—</span>'}</td>
   </tr>`).join('');
 
@@ -996,7 +1001,7 @@ function listHtml(project, tasks) {
               <th scope="col" class="whitespace-nowrap border-b border-line bg-surface-2 px-3 py-2 pl-4 text-[10.5px] font-semibold text-muted">Task</th>
               <th scope="col" class="whitespace-nowrap border-b border-line bg-surface-2 px-3 py-2 text-[10.5px] font-semibold text-muted">Status</th>
               <th scope="col" class="whitespace-nowrap border-b border-line bg-surface-2 px-3 py-2 text-[10.5px] font-semibold text-muted">Priority</th>
-              <th scope="col" class="hidden whitespace-nowrap border-b border-line bg-surface-2 px-3 py-2 text-[10.5px] font-semibold text-muted lg:table-cell">Module</th>
+              <th scope="col" class="hidden whitespace-nowrap border-b border-line bg-surface-2 px-3 py-2 text-[10.5px] font-semibold text-muted lg:table-cell">Group</th>
               <th scope="col" class="hidden whitespace-nowrap border-b border-line bg-surface-2 px-3 py-2 pr-4 text-[10.5px] font-semibold text-muted xl:table-cell">Labels</th>
             </tr>
           </thead>
@@ -1006,21 +1011,21 @@ function listHtml(project, tasks) {
     </div>`;
 }
 
-function modulesHtml(project) {
-  if (!project.modules.length) {
+function groupsHtml(project) {
+  if (!project.groups.length) {
     return emptyHtml({
-      iconName: 'modules',
-      title: 'No modules yet',
-      text: 'Group related tasks into a module to track progress across a launch, an epic, or a content series.',
-      action: 'new-module',
-      actionLabel: 'New module',
+      iconName: 'groups',
+      title: 'No groups yet',
+      text: 'Group related tasks to track progress together — like a launch, a content series, or an area of work.',
+      action: 'new-group',
+      actionLabel: 'New group',
       actionIcon: 'plus',
     });
   }
   const tasks = searchTasks(project);
   const searching = Boolean(state.query.trim());
-  const blocks = project.modules.map((m) => {
-    const mTasks = tasks.filter((t) => t.moduleId === m.id);
+  const blocks = project.groups.map((m) => {
+    const mTasks = tasks.filter((t) => t.groupId === m.id);
     const done = mTasks.filter((t) => t.status === 'done').length;
     const pct = mTasks.length ? Math.round((done / mTasks.length) * 100) : 0;
     const breakdown = STATUS_ORDER.map((status) => {
@@ -1035,7 +1040,7 @@ function modulesHtml(project) {
           <span class="hidden sm:inline-flex">${statusPill(project, t)}</span>
           ${prioHtml(t.priority)}
         </button>`).join('')
-      : `<div class="lane-empty mt-3">${searching ? 'No tasks in this module match your search.' : 'No tasks in this module yet.'}</div>`;
+      : `<div class="lane-empty mt-3">${searching ? 'No tasks in this group match your search.' : 'No tasks in this group yet.'}</div>`;
     return `<section class="rounded-xl border border-line bg-surface p-3.5 shadow-card sm:p-4" aria-label="${esc(m.name)}">
       <div class="flex items-start justify-between gap-4">
         <div class="min-w-0">
@@ -1199,8 +1204,8 @@ function renderView() {
       content = listHtml(project, tasks);
     }
     viewEl.innerHTML = banner + (content.startsWith('<div class="space-y-1.5') || content.startsWith('<div class="hidden') ? content : `<div class="max-w-lg">${content}</div>`);
-  } else if (state.view === 'modules') {
-    viewEl.innerHTML = banner + modulesHtml(project);
+  } else if (state.view === 'groups') {
+    viewEl.innerHTML = banner + groupsHtml(project);
   } else {
     viewEl.innerHTML = banner + labelsHtml(project);
   }
@@ -1211,7 +1216,7 @@ function archiveCount(project) {
 }
 
 function filtersActiveExceptQuery() {
-  return Boolean(state.labels.size || state.moduleId);
+  return Boolean(state.labels.size || state.groupId);
 }
 
 /* ------------------------------------------------------------------ */
@@ -1239,8 +1244,11 @@ function historyHtml(task) {
         text = `<b>Priority</b> ${esc(oldV || 'No priority')} &rarr; ${esc(newV || 'No priority')}`;
         break;
       case 'labels':
+        text = `<b>Labels</b> ${esc(oldV || 'none')} &rarr; ${esc(newV || 'none')}`;
+        break;
+      case 'group':
       case 'module':
-        text = `<b>${cap(h.field)}</b> ${esc(oldV || 'none')} &rarr; ${esc(newV || 'none')}`;
+        text = `<b>Group</b> ${esc(oldV || 'none')} &rarr; ${esc(newV || 'none')}`;
         break;
       case 'status':
       case 'lane':
@@ -1300,7 +1308,7 @@ function taskFormPanelHtml(project, task) {
   const labelIds = new Set(task ? task.labels.map((l) => l.id) : []);
   const laneOptions = project.lanes.map((l) => `<option value="${esc(l.id)}"${l.id === laneDefault ? ' selected' : ''}>${esc(l.name)}</option>`).join('');
   const prioOptions = PRIORITY_OPTIONS.map(([value, label]) => `<option value="${value}"${value === priority ? ' selected' : ''}>${label}</option>`).join('');
-  const moduleOptions = `<option value="">No module</option>${project.modules.map((m) => `<option value="${esc(m.id)}"${task && task.moduleId === m.id ? ' selected' : ''}>${esc(m.name)}</option>`).join('')}`;
+  const groupOptions = `<option value="">No group</option>${project.groups.map((m) => `<option value="${esc(m.id)}"${task && task.groupId === m.id ? ' selected' : ''}>${esc(m.name)}</option>`).join('')}`;
   const labelsField = project.labels.length
     ? `<div class="flex flex-wrap gap-1.5">${project.labels.map((l) => `<label class="inline-flex cursor-pointer select-none items-center gap-1.5 rounded-full border border-line bg-surface px-2.5 py-1 text-[11.5px] font-semibold text-ink-2 transition hover:border-line-strong has-[:checked]:border-accent/50 has-[:checked]:bg-accent/10 has-[:checked]:text-accent-ink">
           <input type="checkbox" name="labelIds" value="${esc(l.id)}" class="checkbox-accent h-3 w-3"${labelIds.has(l.id) ? ' checked' : ''}>
@@ -1340,8 +1348,8 @@ function taskFormPanelHtml(project, task) {
             <div class="relative"><select id="tf-priority" name="priority" class="field appearance-none pr-8">${prioOptions}</select><span class="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-muted">${icon('chevron', 'h-3.5 w-3.5')}</span></div>
           </div>
           <div>
-            <label class="field-label" for="tf-module">Module</label>
-            <div class="relative"><select id="tf-module" name="moduleId" class="field appearance-none pr-8">${moduleOptions}</select><span class="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-muted">${icon('chevron', 'h-3.5 w-3.5')}</span></div>
+            <label class="field-label" for="tf-group">Group</label>
+            <div class="relative"><select id="tf-group" name="groupId" class="field appearance-none pr-8">${groupOptions}</select><span class="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-muted">${icon('chevron', 'h-3.5 w-3.5')}</span></div>
           </div>
           <div>
             <label class="field-label" for="tf-due">Due date</label>
@@ -1364,13 +1372,13 @@ function taskViewPanelHtml(project, task) {
   const meta = [
     ['Status', statusPill(project, task)],
     ['Priority', prioHtml(task.priority) || '<span class="text-muted/60">None</span>'],
-    ['Module', task.moduleName ? esc(task.moduleName) : '<span class="text-muted/60">No module</span>'],
+    ['Group', task.groupName ? esc(task.groupName) : '<span class="text-muted/60">No group</span>'],
     ['Due date', task.dueDate ? esc(formatDue(task.dueDate)) : '<span class="text-muted/60">No due date</span>'],
   ];
   const metaHtml = meta.map(([label, value]) => `<div class="bg-surface/85 px-3 py-2"><dt class="text-[10.5px] font-semibold text-muted">${label}</dt><dd class="mt-1 flex min-h-5 items-center gap-1.5 text-xs font-semibold text-ink">${value}</dd></div>`).join('');
   const tags = [
     ...task.labels.map(labelChipHtml),
-    task.moduleName ? moduleChipHtml(task.moduleName) : '',
+    task.groupName ? groupChipHtml(task.groupName) : '',
   ].join('');
 
   return `
@@ -1568,16 +1576,16 @@ function renderModal() {
         <span class="field-label">Color</span>
         ${swatchesHtml('color', LABEL_SWATCHES, 'blue')}
       </div>`, 'Create label', { iconName: 'labels' });
-  } else if (modal.type === 'new-module') {
-    modalRoot.innerHTML = wrap('New module', `
+  } else if (modal.type === 'new-group') {
+    modalRoot.innerHTML = wrap('New group', `
       <div>
-        <label class="field-label" for="modal-name">Module name</label>
+        <label class="field-label" for="modal-name">Group name</label>
         <input id="modal-name" name="name" type="text" class="field" maxlength="80" placeholder="Q1 launch" autocomplete="off" required>
       </div>
       <div class="mt-3">
         <label class="field-label" for="modal-desc">Description <span class="font-normal text-muted/70">(optional)</span></label>
-        <textarea id="modal-desc" name="description" rows="2" class="field text-[12.5px]" maxlength="500" placeholder="What belongs in this module?"></textarea>
-      </div>`, 'Create module', { iconName: 'modules' });
+        <textarea id="modal-desc" name="description" rows="2" class="field text-[12.5px]" maxlength="500" placeholder="What belongs in this group?"></textarea>
+      </div>`, 'Create group', { iconName: 'groups' });
   } else if (modal.type === 'delete-task') {
     modalRoot.innerHTML = wrap('Delete this task?', `
       <p class="text-xs leading-relaxed text-muted">This permanently removes <strong class="font-semibold text-ink">${esc(modal.displayId)} — ${esc(modal.title)}</strong> and its history. This can’t be undone.</p>
@@ -1610,7 +1618,7 @@ async function handleModalSubmit(event) {
       state.projectId = res.project.id;
       state.view = 'board';
       state.labels.clear();
-      state.moduleId = null;
+      state.groupId = null;
       state.showArchived = false;
       state.query = '';
       searchInput.value = '';
@@ -1630,13 +1638,13 @@ async function handleModalSubmit(event) {
       closeModal();
       await refreshBoard({ silent: true });
       showToast(`Label “${name}” created`);
-    } else if (type === 'new-module') {
+    } else if (type === 'new-group') {
       const name = String(fd.get('name') || '').trim();
-      if (!name) throw new Error('Enter a name for the module.');
-      await authedApi(`/api/projects/${project.id}/modules`, { method: 'POST', body: { name, description: String(fd.get('description') || '') } });
+      if (!name) throw new Error('Enter a name for the group.');
+      await authedApi(`/api/projects/${project.id}/groups`, { method: 'POST', body: { name, description: String(fd.get('description') || '') } });
       closeModal();
       await refreshBoard({ silent: true });
-      showToast(`Module “${name}” created`);
+      showToast(`Group “${name}” created`);
     } else if (type === 'delete-task') {
       await authedApi(`/api/tasks/${state.modal.taskId}`, { method: 'DELETE' });
       closeModal();
@@ -1671,7 +1679,7 @@ async function submitTaskForm(form) {
     notes: String(fd.get('notes') || ''),
     laneId: String(fd.get('laneId') || ''),
     priority: String(fd.get('priority') || 'none'),
-    moduleId: String(fd.get('moduleId') || '') || null,
+    groupId: String(fd.get('groupId') || '') || null,
     dueDate: String(fd.get('dueDate') || '') || null,
     labelIds: fd.getAll('labelIds').map(String),
   };
@@ -1778,7 +1786,7 @@ function applyLocation() {
   if (!state.user) return;
   const params = new URLSearchParams(location.search);
   const rawView = location.hash.replace(/^#\/?/, '');
-  state.view = VIEWS.includes(rawView) ? rawView : 'board';
+  state.view = normalizeView(rawView);
   state.query = params.get('q') || '';
   searchInput.value = state.query;
   if (state.data) {
@@ -1798,6 +1806,7 @@ function applyLocation() {
   renderAll();
   renderPanel();
   syncPanelClasses();
+  syncUrl();
 }
 
 /* ------------------------------------------------------------------ */
@@ -1909,8 +1918,8 @@ function reconcileBoard(board) {
     state.panelOpen = false;
     state.panelMode = 'view';
   }
-  if (state.moduleId && !(project && project.modules.some((m) => m.id === state.moduleId))) {
-    state.moduleId = null;
+  if (state.groupId && !(project && project.groups.some((m) => m.id === state.groupId))) {
+    state.groupId = null;
   }
   if (project) {
     for (const id of [...state.labels]) {
@@ -1997,7 +2006,7 @@ async function enterApp() {
   state.loadingBoard = true;
   state.query = '';
   state.labels.clear();
-  state.moduleId = null;
+  state.groupId = null;
   state.showArchived = false;
   state.projectId = null;
   state.selectedTaskId = null;
@@ -2016,7 +2025,7 @@ async function enterApp() {
   state.query = params.get('q') || '';
   searchInput.value = state.query;
   const hashView = location.hash.replace(/^#\/?/, '');
-  state.view = VIEWS.includes(hashView) ? hashView : 'board';
+  state.view = normalizeView(hashView);
 
   renderAll();
   await refreshBoard({ silent: true });
@@ -2067,7 +2076,7 @@ function selectProject(projectId) {
   state.panelOpen = false;
   state.panelMode = 'view';
   state.labels.clear();
-  state.moduleId = null;
+  state.groupId = null;
   state.showArchived = false;
   renderAll();
   syncPanelClasses();
@@ -2088,7 +2097,7 @@ function toggleLabel(labelId) {
 function clearFilters() {
   state.query = '';
   state.labels.clear();
-  state.moduleId = null;
+  state.groupId = null;
   searchInput.value = '';
   renderAll();
   if (state.panelMode === 'view') renderPanel();
@@ -2161,8 +2170,8 @@ document.addEventListener('click', (e) => {
     case 'new-label':
       openModal({ type: 'new-label' });
       break;
-    case 'new-module':
-      openModal({ type: 'new-module' });
+    case 'new-group':
+      openModal({ type: 'new-group' });
       break;
     case 'task-archive':
       archiveSelectedTask(true);
@@ -2200,12 +2209,12 @@ panel.addEventListener('submit', (e) => {
 modalRoot.addEventListener('submit', handleModalSubmit);
 
 toolbar.addEventListener('change', (e) => {
-  if (e.target && e.target.id === 'module-select') {
-    state.moduleId = e.target.value || null;
+  if (e.target && e.target.id === 'group-select') {
+    state.groupId = e.target.value || null;
     renderAll();
     if (state.panelMode === 'view') renderPanel();
     syncUrl();
-    const select = $('#module-select');
+    const select = $('#group-select');
     if (select) select.focus({ preventScroll: true });
   }
 });
