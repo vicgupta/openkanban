@@ -121,12 +121,49 @@ function projectAccent(project) {
   return colorHex(project.color, '#3e63dd');
 }
 
+function isDarkTheme() {
+  return rootEl.classList.contains('dark');
+}
+
 function applyAccent() {
   const project = getProject();
   const accent = project ? projectAccent(project) : '#3e63dd';
+  const dark = isDarkTheme();
   rootEl.style.setProperty('--color-accent', accent);
-  rootEl.style.setProperty('--color-accent-ink', mixHex(accent, '#0b1130', 0.7));
-  rootEl.style.setProperty('--color-accent-soft', mixHex(accent, '#ffffff', 0.12));
+  rootEl.style.setProperty('--color-accent-ink', dark ? mixHex(accent, '#ffffff', 0.42) : mixHex(accent, '#0b1130', 0.7));
+  rootEl.style.setProperty('--color-accent-soft', dark ? mixHex(accent, '#111729', 0.22) : mixHex(accent, '#ffffff', 0.12));
+}
+
+function themeToggleAttrs() {
+  const label = isDarkTheme() ? 'Switch to light theme' : 'Switch to dark theme';
+  return `aria-label="${label}" title="${label}"`;
+}
+
+function themeToggleInner() {
+  return icon(isDarkTheme() ? 'sun' : 'moon', 'h-4 w-4');
+}
+
+function updateThemeToggles() {
+  const dark = isDarkTheme();
+  const label = dark ? 'Switch to light theme' : 'Switch to dark theme';
+  document.querySelectorAll('[data-action="toggle-theme"]').forEach((btn) => {
+    btn.innerHTML = icon(dark ? 'sun' : 'moon', 'h-4 w-4');
+    btn.setAttribute('aria-label', label);
+    btn.setAttribute('title', label);
+  });
+}
+
+function toggleTheme() {
+  const next = !isDarkTheme();
+  rootEl.classList.toggle('dark', next);
+  rootEl.style.colorScheme = next ? 'dark' : 'light';
+  try {
+    localStorage.setItem('openkanban-theme', next ? 'dark' : 'light');
+  } catch {
+    /* storage may be unavailable */
+  }
+  applyAccent();
+  updateThemeToggles();
 }
 
 const dateFmt = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
@@ -388,11 +425,11 @@ function swatchesHtml(name, swatches, selected) {
 }
 
 function emptyHtml({ iconName = 'empty', title, text, action = null, actionLabel = '', actionIcon = 'arrow-right', tone = 'normal', wide = false }) {
-  const toneClass = tone === 'error' ? 'bg-red-50 text-red-600' : 'bg-accent-soft text-accent';
+  const toneClass = tone === 'error' ? 'tone-error' : 'bg-accent-soft text-accent';
   const button = action
     ? `<button type="button" class="btn btn-primary btn-sm mt-4" data-action="${esc(action)}">${icon(actionIcon)}${esc(actionLabel)}</button>`
     : '';
-  return `<div class="flex flex-col items-center justify-center rounded-xl border border-dashed border-line-strong bg-white/55 px-5 py-9 text-center ${wide ? 'w-full' : ''}">
+  return `<div class="flex flex-col items-center justify-center rounded-xl border border-dashed border-line-strong bg-surface/55 px-5 py-9 text-center ${wide ? 'w-full' : ''}">
     <span class="mb-3 grid h-11 w-11 place-items-center rounded-xl ${toneClass}">${icon(iconName, 'h-5 w-5')}</span>
     <h2 class="font-display text-[17px] font-semibold tracking-[-0.015em] text-ink">${esc(title)}</h2>
     <p class="mt-1.5 max-w-[46ch] text-xs leading-relaxed text-muted">${text}</p>
@@ -401,9 +438,9 @@ function emptyHtml({ iconName = 'empty', title, text, action = null, actionLabel
 }
 
 function loadingHtml() {
-  const lane = (count) => `<div class="flex h-full w-[86vw] max-w-[320px] shrink-0 flex-col rounded-xl border border-[#dce2f0] bg-[#e9edf7] p-1.5 sm:w-[252px] lg:w-auto lg:min-w-[190px] lg:flex-1">
+  const lane = (count) => `<div class="flex h-full w-[86vw] max-w-[320px] shrink-0 flex-col rounded-xl border border-lane-border bg-lane p-1.5 sm:w-[252px] lg:w-auto lg:min-w-[190px] lg:flex-1">
     <div class="sk mx-1 mb-2 mt-1 h-2.5 w-24"></div>
-    ${Array.from({ length: count }, () => `<div class="mb-1.5 rounded-[10px] border border-line/70 bg-white p-2.5"><div class="sk mb-2 h-2 w-10"></div><div class="sk mb-1.5 h-2.5 w-11/12"></div><div class="sk mb-2 h-2 w-3/5"></div><div class="sk h-4 w-14"></div></div>`).join('')}
+    ${Array.from({ length: count }, () => `<div class="mb-1.5 rounded-[10px] border border-line/70 bg-surface p-2.5"><div class="sk mb-2 h-2 w-10"></div><div class="sk mb-1.5 h-2.5 w-11/12"></div><div class="sk mb-2 h-2 w-3/5"></div><div class="sk h-4 w-14"></div></div>`).join('')}
   </div>`;
   return `<div class="flex h-full gap-2 overflow-hidden p-0.5" aria-hidden="true">${[3, 2, 2, 1].map(lane).join('')}</div>`;
 }
@@ -413,6 +450,7 @@ function loadingHtml() {
 /* ------------------------------------------------------------------ */
 
 function renderAuth() {
+  applyAccent();
   const signup = state.authMode === 'signup';
   appRoot.classList.add('hidden');
   authRoot.classList.remove('hidden');
@@ -421,7 +459,7 @@ function renderAuth() {
     <div class="grid min-h-full lg:grid-cols-[1.05fr_0.95fr]">
       <section class="sidebar-bg grain relative hidden overflow-hidden p-10 text-white lg:flex lg:flex-col xl:p-14">
         <div class="relative z-10 flex items-center gap-3">
-          <span class="grid h-9 w-9 place-items-center rounded-xl bg-gradient-to-br from-accent to-accent-ink text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.35),0_8px_18px_-8px_rgba(0,0,0,0.6)]">${icon('logo', 'h-5 w-5')}</span>
+          <span class="grid h-9 w-9 place-items-center rounded-xl brand-gradient text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.35),0_8px_18px_-8px_rgba(0,0,0,0.6)]">${icon('logo', 'h-5 w-5')}</span>
           <span class="flex flex-col leading-tight"><span class="text-base font-bold tracking-[-0.015em]">OpenKanban</span><span class="text-[11px] text-sidebar-muted">Project board</span></span>
         </div>
 
@@ -434,17 +472,17 @@ function renderAuth() {
               <div class="rounded-lg bg-white/[0.05] p-1.5">
                 <div class="flex items-center gap-1.5 px-0.5 pb-1.5"><span class="h-1.5 w-1.5 rounded-full bg-indigo-400"></span><span class="text-[10px] font-semibold text-white/70">To Do</span><span class="ml-auto rounded-full bg-white/10 px-1.5 text-[9px] text-white/50">2</span></div>
                 <div class="space-y-1.5">
-                  <div class="rounded-md border border-white/10 bg-[#f7f9ff] p-2 text-ink shadow"><div class="flex items-center justify-between gap-1"><span class="font-mono text-[8.5px] font-semibold text-muted">KAN-5</span><span class="rounded bg-orange-100 px-1 py-px text-[8px] font-bold text-orange-800">High</span></div><p class="mt-1 text-[10px] font-semibold leading-snug">Common App essay prompts pillar</p><span class="mt-1.5 inline-block rounded bg-blue-100 px-1.5 py-px text-[8px] font-semibold text-blue-700">Blog</span></div>
-                  <div class="rounded-md border border-white/10 bg-[#f7f9ff] p-2 text-ink shadow"><div class="flex items-center justify-between gap-1"><span class="font-mono text-[8.5px] font-semibold text-muted">KAN-4</span><span class="rounded bg-blue-100 px-1 py-px text-[8px] font-bold text-blue-800">Medium</span></div><p class="mt-1 text-[10px] font-semibold leading-snug">Early Action vs Early Decision guide</p></div>
+                  <div class="rounded-md border border-white/10 bg-[#f7f9ff] p-2 text-[#131829] shadow"><div class="flex items-center justify-between gap-1"><span class="font-mono text-[8.5px] font-semibold text-[#5c6583]">KAN-5</span><span class="rounded bg-orange-100 px-1 py-px text-[8px] font-bold text-orange-800">High</span></div><p class="mt-1 text-[10px] font-semibold leading-snug">Common App essay prompts pillar</p><span class="mt-1.5 inline-block rounded bg-blue-100 px-1.5 py-px text-[8px] font-semibold text-blue-700">Blog</span></div>
+                  <div class="rounded-md border border-white/10 bg-[#f7f9ff] p-2 text-[#131829] shadow"><div class="flex items-center justify-between gap-1"><span class="font-mono text-[8.5px] font-semibold text-[#5c6583]">KAN-4</span><span class="rounded bg-blue-100 px-1 py-px text-[8px] font-bold text-blue-800">Medium</span></div><p class="mt-1 text-[10px] font-semibold leading-snug">Early Action vs Early Decision guide</p></div>
                 </div>
               </div>
               <div class="rounded-lg bg-white/[0.05] p-1.5">
                 <div class="flex items-center gap-1.5 px-0.5 pb-1.5"><span class="h-1.5 w-1.5 rounded-full bg-amber-400"></span><span class="text-[10px] font-semibold text-white/70">In Progress</span><span class="ml-auto rounded-full bg-white/10 px-1.5 text-[9px] text-white/50">1</span></div>
-                <div class="rounded-md border border-white/10 bg-[#f7f9ff] p-2 text-ink shadow"><div class="flex items-center justify-between gap-1"><span class="font-mono text-[8.5px] font-semibold text-muted">KAN-3</span><span class="rounded bg-orange-100 px-1 py-px text-[8px] font-bold text-orange-800">High</span></div><p class="mt-1 text-[10px] font-semibold leading-snug">Why Us essay guide &amp; examples</p><span class="mt-1.5 inline-block rounded bg-blue-100 px-1.5 py-px text-[8px] font-semibold text-blue-700">Blog</span></div>
+                <div class="rounded-md border border-white/10 bg-[#f7f9ff] p-2 text-[#131829] shadow"><div class="flex items-center justify-between gap-1"><span class="font-mono text-[8.5px] font-semibold text-[#5c6583]">KAN-3</span><span class="rounded bg-orange-100 px-1 py-px text-[8px] font-bold text-orange-800">High</span></div><p class="mt-1 text-[10px] font-semibold leading-snug">Why Us essay guide &amp; examples</p><span class="mt-1.5 inline-block rounded bg-blue-100 px-1.5 py-px text-[8px] font-semibold text-blue-700">Blog</span></div>
               </div>
               <div class="rounded-lg bg-white/[0.05] p-1.5">
                 <div class="flex items-center gap-1.5 px-0.5 pb-1.5"><span class="h-1.5 w-1.5 rounded-full bg-emerald-400"></span><span class="text-[10px] font-semibold text-white/70">Done</span><span class="ml-auto rounded-full bg-white/10 px-1.5 text-[9px] text-white/50">1</span></div>
-                <div class="rounded-md border border-white/10 bg-[#f7f9ff] p-2 text-ink opacity-80 shadow"><div class="flex items-center gap-1"><span class="grid h-3 w-3 place-items-center rounded-full bg-emerald-100 text-emerald-700">${icon('check', 'h-2 w-2')}</span><span class="font-mono text-[8.5px] font-semibold text-muted">KAN-2</span></div><p class="mt-1 text-[10px] font-semibold leading-snug line-through decoration-muted/50">College resume template post</p></div>
+                <div class="rounded-md border border-white/10 bg-[#f7f9ff] p-2 text-[#131829] opacity-80 shadow"><div class="flex items-center gap-1"><span class="grid h-3 w-3 place-items-center rounded-full bg-emerald-100 text-emerald-700">${icon('check', 'h-2 w-2')}</span><span class="font-mono text-[8.5px] font-semibold text-[#5c6583]">KAN-2</span></div><p class="mt-1 text-[10px] font-semibold leading-snug line-through decoration-muted/50">College resume template post</p></div>
               </div>
             </div>
           </div>
@@ -460,17 +498,18 @@ function renderAuth() {
         <p class="relative z-10 text-[11px] text-white/40">OpenKanban &middot; Private boards, one account each</p>
       </section>
 
-      <section class="flex items-center justify-center px-5 py-10 sm:px-8">
+      <section class="relative flex items-center justify-center px-5 py-10 sm:px-8">
+        <button type="button" class="icon-btn absolute right-3 top-3 h-9 w-9 sm:right-5 sm:top-5" data-action="toggle-theme" ${themeToggleAttrs()}>${themeToggleInner()}</button>
         <div class="w-full max-w-[352px]">
           <div class="mb-8 flex items-center gap-2.5 lg:hidden">
-            <span class="grid h-9 w-9 place-items-center rounded-xl bg-gradient-to-br from-accent to-accent-ink text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.35)]">${icon('logo', 'h-5 w-5')}</span>
+            <span class="grid h-9 w-9 place-items-center rounded-xl brand-gradient text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.35)]">${icon('logo', 'h-5 w-5')}</span>
             <span class="text-base font-bold tracking-[-0.015em] text-ink">OpenKanban</span>
           </div>
 
           <h2 id="auth-title" class="font-display text-[26px] font-bold tracking-[-0.025em] text-ink">${signup ? 'Create your account' : 'Welcome back'}</h2>
           <p class="mt-1.5 text-[13px] text-muted">${signup ? 'Start with a ready-made board in seconds.' : 'Sign in to open your boards.'}</p>
 
-          <div id="auth-error" class="mt-4 hidden rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium leading-relaxed text-red-700" role="alert"></div>
+          <div id="auth-error" class="alert-error mt-4 hidden" role="alert"></div>
 
           <form id="auth-form" class="mt-5 space-y-3.5" novalidate>
             <div class="${signup ? '' : 'hidden'}">
@@ -723,6 +762,7 @@ function renderSidebar() {
         <span class="block truncate text-xs font-semibold text-white/90">${esc(display)}</span>
         <span class="block truncate text-[10.5px] text-sidebar-muted">${esc(u.email)}</span>
       </span>
+      <button type="button" class="icon-btn icon-btn-dark -my-1 h-7 w-7" data-action="toggle-theme" ${themeToggleAttrs()}>${themeToggleInner()}</button>
       <button type="button" class="icon-btn icon-btn-dark -my-1 h-7 w-7" data-action="logout" aria-label="Sign out" title="Sign out">${icon('logout')}</button>`;
   } else {
     $('#account').innerHTML = '';
@@ -794,7 +834,7 @@ function renderToolbar() {
       return `<option value="${esc(m.id)}"${state.moduleId === m.id ? ' selected' : ''}>${esc(m.name)} (${count})</option>`;
     }).join('');
     parts.push(`<span class="relative inline-flex items-center">
-      <select id="module-select" aria-label="Filter by module" class="h-7 cursor-pointer appearance-none rounded-full border ${state.moduleId ? 'border-accent/45 bg-accent/10 text-accent-ink' : 'border-line bg-white/75 text-ink-2 hover:border-line-strong'} pl-2.5 pr-7 text-[11.5px] font-semibold outline-none transition focus:border-accent focus:ring-2 focus:ring-accent/15">
+      <select id="module-select" aria-label="Filter by module" class="h-7 cursor-pointer appearance-none rounded-full border ${state.moduleId ? 'border-accent/45 bg-accent/10 text-accent-ink' : 'border-line bg-surface/75 text-ink-2 hover:border-line-strong'} pl-2.5 pr-7 text-[11.5px] font-semibold outline-none transition focus:border-accent focus:ring-2 focus:ring-accent/15">
         <option value="">All modules</option>${opts}
       </select>
       <span class="pointer-events-none absolute right-2 text-muted">${icon('chevron', 'h-3 w-3')}</span>
@@ -817,11 +857,11 @@ function renderToolbar() {
       ? `${visible.length} of ${scope.length} ${plural(scope.length, 'task')}`
       : `${scope.length} ${plural(scope.length, 'task')}`;
 
-  const seg = (view, label, iconName) => `<button type="button" role="tab" aria-selected="${state.view === view}" class="inline-flex h-6 items-center gap-1 rounded-md px-2 text-[11.5px] font-semibold transition ${state.view === view ? 'bg-white text-ink shadow-sm' : 'text-muted hover:text-ink'}" data-action="view" data-view="${view}">${icon(iconName, 'h-3.5 w-3.5')}${label}</button>`;
+  const seg = (view, label, iconName) => `<button type="button" role="tab" aria-selected="${state.view === view}" class="inline-flex h-6 items-center gap-1 rounded-md px-2 text-[11.5px] font-semibold transition ${state.view === view ? 'bg-surface text-ink shadow-sm' : 'text-muted hover:text-ink'}" data-action="view" data-view="${view}">${icon(iconName, 'h-3.5 w-3.5')}${label}</button>`;
 
   parts.push(`<div class="ml-auto flex items-center gap-2 pl-1">
     <span class="whitespace-nowrap text-[11.5px] tabular-nums text-muted" aria-live="polite">${meta}</span>
-    <div class="inline-flex rounded-lg bg-[#e4e8f3] p-0.5" role="tablist" aria-label="Board view">${seg('board', 'Board', 'board')}${seg('list', 'List', 'list')}</div>
+    <div class="inline-flex rounded-lg bg-segment p-0.5" role="tablist" aria-label="Board view">${seg('board', 'Board', 'board')}${seg('list', 'List', 'list')}</div>
   </div>`);
 
   toolbar.innerHTML = parts.join('');
@@ -867,7 +907,7 @@ function boardHtml(project, tasks) {
         <span class="lane-dot" style="--st:${STATUS_HEX[lane.status] || 'var(--color-accent)'}" aria-hidden="true"></span>
         <h2 class="truncate text-xs font-semibold tracking-[-0.005em] text-ink">${esc(lane.name)}</h2>
         <span class="lane-count">${laneTasks.length}</span>
-        ${state.showArchived ? '<span class="ml-auto text-[10px] font-semibold text-amber-700">Archived</span>' : ''}
+        ${state.showArchived ? '<span class="ml-auto text-[10px] font-semibold text-warn">Archived</span>' : ''}
       </header>
       <div class="lane-cards flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto overscroll-contain px-0.5 pb-0.5">
         ${laneTasks.length ? laneTasks.map((t, i) => cardHtml(t, i)).join('') : `<div class="lane-empty">${emptyText}</div>`}
@@ -880,7 +920,7 @@ function boardHtml(project, tasks) {
 function listHtml(project, tasks) {
   const open = (t) => state.selectedTaskId === t.id && state.panelOpen && state.panelMode === 'view';
 
-  const mobile = tasks.map((t) => `<button type="button" class="flex w-full flex-col rounded-xl border border-line bg-white p-3 text-left shadow-card transition hover:border-accent/40" data-action="open-task" data-task-id="${esc(t.id)}">
+  const mobile = tasks.map((t) => `<button type="button" class="flex w-full flex-col rounded-xl border border-line bg-surface p-3 text-left shadow-card transition hover:border-accent/40" data-action="open-task" data-task-id="${esc(t.id)}">
     <span class="flex items-center gap-1.5">
       <span class="task-id">${esc(t.displayId)}</span>
       ${statusPill(project, t)}
@@ -891,21 +931,21 @@ function listHtml(project, tasks) {
     ${(t.labels.length || t.moduleName) ? `<span class="mt-2 flex flex-wrap items-center gap-1">${t.labels.map(labelChipHtml).join('')}${t.moduleName ? moduleChipHtml(t.moduleName) : ''}</span>` : ''}
   </button>`).join('');
 
-  const rows = tasks.map((t) => `<tr tabindex="0" data-action="open-task" data-task-id="${esc(t.id)}" class="cursor-pointer transition hover:bg-[#f7f9fe] focus-visible:outline-offset-[-2px] ${open(t) ? 'bg-accent/[0.06]' : ''} [&:last-child>td]:border-b-0" aria-label="Open ${esc(t.displayId)}: ${esc(t.title)}">
-    <td class="border-b border-[#eef0f7] px-3 py-2.5 pl-4 align-middle">
+  const rows = tasks.map((t) => `<tr tabindex="0" data-action="open-task" data-task-id="${esc(t.id)}" class="cursor-pointer transition hover:bg-surface-2 focus-visible:outline-offset-[-2px] ${open(t) ? 'bg-accent/[0.06]' : ''} [&:last-child>td]:border-b-0" aria-label="Open ${esc(t.displayId)}: ${esc(t.title)}">
+    <td class="border-b border-row-line px-3 py-2.5 pl-4 align-middle">
       <div class="flex flex-col gap-0.5">
         <span class="flex items-center gap-1.5 text-[13px] font-semibold leading-snug tracking-[-0.005em] text-ink">${esc(t.title)}${t.archivedAt ? '<span class="chip chip-archived">Archived</span>' : ''}</span>
         <span class="task-id">${esc(t.displayId)}</span>
       </div>
     </td>
-    <td class="border-b border-[#eef0f7] px-3 py-2.5 align-middle">${statusPill(project, t)}</td>
-    <td class="border-b border-[#eef0f7] px-3 py-2.5 align-middle">${prioHtml(t.priority) || '<span class="text-muted/50">—</span>'}</td>
-    <td class="hidden border-b border-[#eef0f7] px-3 py-2.5 align-middle lg:table-cell">${t.moduleName ? `<span class="text-xs text-muted">${esc(t.moduleName)}</span>` : '<span class="text-muted/50">—</span>'}</td>
-    <td class="hidden border-b border-[#eef0f7] px-3 py-2.5 pr-4 align-middle xl:table-cell">${t.labels.length ? `<div class="flex flex-wrap items-center gap-1">${t.labels.map(labelChipHtml).join('')}</div>` : '<span class="text-muted/50">—</span>'}</td>
+    <td class="border-b border-row-line px-3 py-2.5 align-middle">${statusPill(project, t)}</td>
+    <td class="border-b border-row-line px-3 py-2.5 align-middle">${prioHtml(t.priority) || '<span class="text-muted/50">—</span>'}</td>
+    <td class="hidden border-b border-row-line px-3 py-2.5 align-middle lg:table-cell">${t.moduleName ? `<span class="text-xs text-muted">${esc(t.moduleName)}</span>` : '<span class="text-muted/50">—</span>'}</td>
+    <td class="hidden border-b border-row-line px-3 py-2.5 pr-4 align-middle xl:table-cell">${t.labels.length ? `<div class="flex flex-wrap items-center gap-1">${t.labels.map(labelChipHtml).join('')}</div>` : '<span class="text-muted/50">—</span>'}</td>
   </tr>`).join('');
 
   return `<div class="space-y-1.5 md:hidden">${mobile}</div>
-    <div class="hidden overflow-hidden rounded-xl border border-line bg-white shadow-card md:block">
+    <div class="hidden overflow-hidden rounded-xl border border-line bg-surface shadow-card md:block">
       <div class="overflow-x-auto">
         <table class="w-full min-w-[520px] text-left text-xs">
           <thead>
@@ -946,14 +986,14 @@ function modulesHtml(project) {
       return `<span class="inline-flex items-center gap-1.5"><i class="h-1.5 w-1.5 rounded-full status-${status} bg-[var(--st-dot)]" aria-hidden="true"></i>${esc(statusLabel(project, status))} <b class="font-semibold tabular-nums text-ink-2">${count}</b></span>`;
     }).join('');
     const rows = mTasks.length
-      ? mTasks.map((t) => `<button type="button" class="group flex w-full items-center gap-2.5 border-b border-[#eef0f7] px-1 py-2 text-left last:border-b-0" data-action="open-task" data-task-id="${esc(t.id)}">
+      ? mTasks.map((t) => `<button type="button" class="group flex w-full items-center gap-2.5 border-b border-row-line px-1 py-2 text-left last:border-b-0" data-action="open-task" data-task-id="${esc(t.id)}">
           <span class="task-id w-12 shrink-0 sm:w-14">${esc(t.displayId)}</span>
           <span class="min-w-0 flex-1 text-[13px] font-semibold leading-snug tracking-[-0.005em] text-ink transition group-hover:text-accent-ink">${esc(t.title)}</span>
           <span class="hidden sm:inline-flex">${statusPill(project, t)}</span>
           ${prioHtml(t.priority)}
         </button>`).join('')
       : `<div class="lane-empty mt-3">${searching ? 'No tasks in this module match your search.' : 'No tasks in this module yet.'}</div>`;
-    return `<section class="rounded-xl border border-line bg-white p-3.5 shadow-card sm:p-4" aria-label="${esc(m.name)}">
+    return `<section class="rounded-xl border border-line bg-surface p-3.5 shadow-card sm:p-4" aria-label="${esc(m.name)}">
       <div class="flex items-start justify-between gap-4">
         <div class="min-w-0">
           <h2 class="font-display text-[16px] font-semibold tracking-[-0.015em] text-ink">${esc(m.name)}</h2>
@@ -964,9 +1004,9 @@ function modulesHtml(project) {
           <div class="mt-1 text-[10.5px] text-muted">${done} of ${mTasks.length} done</div>
         </div>
       </div>
-      <div class="mt-3 h-1.5 overflow-hidden rounded-full bg-[#e9edf6]" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}" aria-label="${esc(m.name)} progress"><div class="h-full rounded-full bg-accent transition-[width] duration-500" style="width:${pct}%"></div></div>
+      <div class="mt-3 h-1.5 overflow-hidden rounded-full bg-line" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}" aria-label="${esc(m.name)} progress"><div class="h-full rounded-full bg-accent transition-[width] duration-500" style="width:${pct}%"></div></div>
       ${breakdown ? `<div class="mt-2 flex flex-wrap items-center gap-x-3.5 gap-y-1 text-[11px] text-muted">${breakdown}</div>` : ''}
-      <div class="mt-3 flex flex-col border-t border-[#eef0f7]">${rows}</div>
+      <div class="mt-3 flex flex-col border-t border-row-line">${rows}</div>
     </section>`;
   }).join('');
   return `<div class="space-y-2.5">${blocks}</div>`;
@@ -988,18 +1028,18 @@ function labelsHtml(project) {
   const blocks = project.labels.map((label) => {
     const lTasks = tasks.filter((t) => t.labels.some((l) => l.id === label.id));
     const rows = lTasks.length
-      ? lTasks.map((t) => `<button type="button" class="group flex w-full items-center gap-2.5 border-b border-[#eef0f7] px-0.5 py-2 text-left last:border-b-0" data-action="open-task" data-task-id="${esc(t.id)}" title="${esc(t.title)}">
+      ? lTasks.map((t) => `<button type="button" class="group flex w-full items-center gap-2.5 border-b border-row-line px-0.5 py-2 text-left last:border-b-0" data-action="open-task" data-task-id="${esc(t.id)}" title="${esc(t.title)}">
           <span class="task-id shrink-0">${esc(t.displayId)}</span>
           <span class="min-w-0 flex-1 text-xs font-medium leading-snug text-ink-2 transition group-hover:text-accent-ink">${esc(t.title)}</span>
         </button>`).join('')
       : `<p class="py-3 text-xs text-muted">${searching ? 'No tasks with this label match your search.' : 'No tasks carry this label yet.'}</p>`;
-    return `<section class="rounded-xl border border-line bg-white p-3.5 shadow-card" style="--lab:${labelColor(label)}" aria-label="${esc(label.name)}">
+    return `<section class="rounded-xl border border-line bg-surface p-3.5 shadow-card" style="--lab:${labelColor(label)}" aria-label="${esc(label.name)}">
       <header class="flex items-center gap-2.5">
         <span class="ml-0.5 h-2.5 w-2.5 shrink-0 rounded-full bg-[var(--lab)] ring-4 ring-[color-mix(in_srgb,var(--lab)_14%,transparent)]" aria-hidden="true"></span>
         <h2 class="min-w-0 flex-1 truncate font-display text-[15px] font-semibold tracking-[-0.012em] text-ink">${esc(label.name)}</h2>
         <span class="rounded-full bg-surface-2 px-2 py-0.5 text-[11px] font-semibold tabular-nums text-muted">${lTasks.filter((t) => !t.archivedAt).length}</span>
       </header>
-      <div class="mt-2.5 flex flex-col border-t border-[#eef0f7]">${rows}</div>
+      <div class="mt-2.5 flex flex-col border-t border-row-line">${rows}</div>
     </section>`;
   }).join('');
   return `<div class="grid gap-2.5 sm:grid-cols-2 xl:grid-cols-3">${blocks}</div>`;
@@ -1041,7 +1081,7 @@ function renderView() {
   }
 
   const banner = state.offline
-    ? `<div class="mx-2 mt-2 flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-900 sm:mx-3" role="status">${icon('alert', 'h-3.5 w-3.5')}Live updates paused — retrying automatically. Showing the last data loaded.</div>`
+    ? `<div class="alert-warn mx-2 mt-2 flex items-center gap-2 px-3 py-2 text-xs font-medium sm:mx-3" role="status">${icon('alert', 'h-3.5 w-3.5')}Live updates paused — retrying automatically. Showing the last data loaded.</div>`
     : '';
 
   if (state.view === 'board') {
@@ -1219,14 +1259,14 @@ function taskFormPanelHtml(project, task) {
   const prioOptions = PRIORITY_OPTIONS.map(([value, label]) => `<option value="${value}"${value === priority ? ' selected' : ''}>${label}</option>`).join('');
   const moduleOptions = `<option value="">No module</option>${project.modules.map((m) => `<option value="${esc(m.id)}"${task && task.moduleId === m.id ? ' selected' : ''}>${esc(m.name)}</option>`).join('')}`;
   const labelsField = project.labels.length
-    ? `<div class="flex flex-wrap gap-1.5">${project.labels.map((l) => `<label class="inline-flex cursor-pointer select-none items-center gap-1.5 rounded-full border border-line bg-white px-2.5 py-1 text-[11.5px] font-semibold text-ink-2 transition hover:border-line-strong has-[:checked]:border-accent/50 has-[:checked]:bg-accent/10 has-[:checked]:text-accent-ink">
+    ? `<div class="flex flex-wrap gap-1.5">${project.labels.map((l) => `<label class="inline-flex cursor-pointer select-none items-center gap-1.5 rounded-full border border-line bg-surface px-2.5 py-1 text-[11.5px] font-semibold text-ink-2 transition hover:border-line-strong has-[:checked]:border-accent/50 has-[:checked]:bg-accent/10 has-[:checked]:text-accent-ink">
           <input type="checkbox" name="labelIds" value="${esc(l.id)}" class="checkbox-accent h-3 w-3"${labelIds.has(l.id) ? ' checked' : ''}>
           <span class="h-1.5 w-1.5 rounded-full" style="background:${labelColor(l)}" aria-hidden="true"></span>${esc(l.name)}
         </label>`).join('')}</div>`
     : `<p class="text-[11.5px] text-muted">No labels yet. Create them from the Labels page.</p>`;
 
   return `
-    <header class="flex h-12 shrink-0 items-center gap-2 border-b border-line bg-white/90 px-3.5 sm:px-4">
+    <header class="flex h-12 shrink-0 items-center gap-2 border-b border-line bg-surface/90 px-3.5 sm:px-4">
       <span class="task-id">${editing ? esc(task.displayId) : 'New task'}</span>
       ${editing ? statusPill(project, task) : `<span class="text-[11px] font-semibold text-accent-ink">${esc(project.name)}</span>`}
       ${editing && task.archivedAt ? '<span class="chip chip-archived">Archived</span>' : ''}
@@ -1235,7 +1275,7 @@ function taskFormPanelHtml(project, task) {
     </header>
     <form id="task-form" class="flex min-h-0 flex-1 flex-col" data-mode="${editing ? 'edit' : 'create'}" data-task-id="${editing ? esc(task.id) : ''}">
       <div class="min-h-0 flex-1 space-y-3.5 overflow-y-auto px-4 py-4 sm:px-5" data-panel-body>
-        ${editing && task.archivedAt ? `<div class="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-relaxed text-amber-900">${icon('archive', 'h-4 w-4 shrink-0')}<span>This task is archived. Restore it from the task view to put it back on the board.</span></div>` : ''}
+        ${editing && task.archivedAt ? `<div class="alert-warn flex items-start gap-2 px-3 py-2 text-xs leading-relaxed">${icon('archive', 'h-4 w-4 shrink-0')}<span>This task is archived. Restore it from the task view to put it back on the board.</span></div>` : ''}
         <div>
           <label class="field-label" for="tf-title">Title</label>
           <input id="tf-title" name="title" type="text" class="field" maxlength="200" required placeholder="What needs to be done?" value="${esc(task ? task.title : '')}" autocomplete="off">
@@ -1284,14 +1324,14 @@ function taskViewPanelHtml(project, task) {
     ['Module', task.moduleName ? esc(task.moduleName) : '<span class="text-muted/60">No module</span>'],
     ['Due date', task.dueDate ? esc(formatDue(task.dueDate)) : '<span class="text-muted/60">No due date</span>'],
   ];
-  const metaHtml = meta.map(([label, value]) => `<div class="bg-white/85 px-3 py-2"><dt class="text-[10.5px] font-semibold text-muted">${label}</dt><dd class="mt-1 flex min-h-5 items-center gap-1.5 text-xs font-semibold text-ink">${value}</dd></div>`).join('');
+  const metaHtml = meta.map(([label, value]) => `<div class="bg-surface/85 px-3 py-2"><dt class="text-[10.5px] font-semibold text-muted">${label}</dt><dd class="mt-1 flex min-h-5 items-center gap-1.5 text-xs font-semibold text-ink">${value}</dd></div>`).join('');
   const tags = [
     ...task.labels.map(labelChipHtml),
     task.moduleName ? moduleChipHtml(task.moduleName) : '',
   ].join('');
 
   return `
-    <header class="flex h-12 shrink-0 items-center gap-2 border-b border-line bg-white/90 px-3.5 sm:px-4">
+    <header class="flex h-12 shrink-0 items-center gap-2 border-b border-line bg-surface/90 px-3.5 sm:px-4">
       <span class="task-id">${esc(task.displayId)}</span>
       ${statusPill(project, task)}
       ${task.archivedAt ? '<span class="chip chip-archived">Archived</span>' : ''}
@@ -1301,7 +1341,7 @@ function taskViewPanelHtml(project, task) {
     <div class="min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-5" data-panel-body>
       <h2 class="font-display text-[20px] font-bold leading-snug tracking-[-0.02em] text-ink" id="panel-title">${esc(task.title)}</h2>
       ${tags ? `<div class="mt-2.5 flex flex-wrap gap-1">${tags}</div>` : ''}
-      ${task.archivedAt ? `<div class="mt-3.5 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-relaxed text-amber-900">${icon('archive', 'h-4 w-4 shrink-0')}<span>Archived on ${esc(formatDate(task.archivedAt))}. Restore it to put it back on the board.</span></div>` : ''}
+      ${task.archivedAt ? `<div class="mt-3.5 alert-warn flex items-start gap-2 px-3 py-2 text-xs leading-relaxed">${icon('archive', 'h-4 w-4 shrink-0')}<span>Archived on ${esc(formatDate(task.archivedAt))}. Restore it to put it back on the board.</span></div>` : ''}
       <dl class="mt-3.5 grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-line bg-line">${metaHtml}</dl>
       <section class="mt-4" aria-label="Notes">
         <h3 class="mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-ink-2">${icon('notes', 'h-3.5 w-3.5 text-muted')}Notes</h3>
@@ -1316,7 +1356,7 @@ function taskViewPanelHtml(project, task) {
       ${task.archivedAt
         ? `<button type="button" class="btn btn-ghost btn-sm" data-action="task-restore">${icon('restore')}Restore</button>`
         : `<button type="button" class="btn btn-subtle btn-sm" data-action="task-archive">${icon('archive')}Archive</button>`}
-      <button type="button" class="btn btn-subtle btn-sm text-red-600 hover:bg-red-50 hover:text-red-700" data-action="task-delete">${icon('trash')}Delete</button>
+      <button type="button" class="btn btn-subtle btn-sm btn-danger-ghost" data-action="task-delete">${icon('trash')}Delete</button>
       <button type="button" class="btn btn-primary btn-sm ml-auto" data-action="panel-edit">${icon('edit')}Edit</button>
     </div>`;
 }
@@ -1455,12 +1495,12 @@ function renderModal() {
   </div>`;
   const wrap = (title, body, submitLabel, { danger = false, iconName = 'plus' } = {}) => `
     <div class="fixed inset-0 z-[60] flex items-end justify-center bg-slate-950/45 p-0 backdrop-blur-[2px] sm:items-center sm:p-4" data-modal-backdrop>
-      <div class="w-full max-w-[380px] rounded-t-2xl border border-line bg-white p-4 shadow-pop sm:rounded-2xl sm:p-5" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+      <div class="w-full max-w-[380px] rounded-t-2xl border border-line bg-surface p-4 shadow-pop sm:rounded-2xl sm:p-5" role="dialog" aria-modal="true" aria-labelledby="modal-title">
         <div class="mb-3 flex items-center gap-2.5">
-          <span class="grid h-8 w-8 place-items-center rounded-lg ${danger ? 'bg-red-50 text-red-600' : 'bg-accent-soft text-accent'}">${icon(iconName, 'h-4 w-4')}</span>
+          <span class="grid h-8 w-8 place-items-center rounded-lg ${danger ? 'tone-error' : 'bg-accent-soft text-accent'}">${icon(iconName, 'h-4 w-4')}</span>
           <h2 id="modal-title" class="font-display text-[17px] font-semibold tracking-[-0.015em] text-ink">${esc(title)}</h2>
         </div>
-        <p id="modal-error" class="mb-3 hidden rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium leading-relaxed text-red-700" role="alert"></p>
+        <p id="modal-error" class="alert-error mb-3 hidden" role="alert"></p>
         <form id="modal-form" data-modal-type="${esc(modal.type)}" novalidate>${body}${buttons(submitLabel, danger)}</form>
       </div>
     </div>`;
@@ -2093,6 +2133,9 @@ document.addEventListener('click', (e) => {
     case 'modal-cancel':
       closeModal();
       break;
+    case 'toggle-theme':
+      toggleTheme();
+      break;
     case 'logout':
       logout();
       break;
@@ -2241,7 +2284,7 @@ document.addEventListener('visibilitychange', () => {
   }
 
   authRoot.classList.remove('hidden');
-  authRoot.innerHTML = `<div class="flex h-full items-center justify-center"><div class="flex items-center gap-3 text-muted"><span class="grid h-9 w-9 animate-pulse place-items-center rounded-xl bg-gradient-to-br from-accent to-accent-ink text-white">${icon('logo', 'h-5 w-5')}</span><span class="text-xs font-medium">Loading OpenKanban…</span></div></div>`;
+  authRoot.innerHTML = `<div class="flex h-full items-center justify-center"><div class="flex items-center gap-3 text-muted"><span class="grid h-9 w-9 animate-pulse place-items-center rounded-xl brand-gradient text-white">${icon('logo', 'h-5 w-5')}</span><span class="text-xs font-medium">Loading OpenKanban…</span></div></div>`;
 
   (async () => {
     try {
@@ -2261,5 +2304,27 @@ document.addEventListener('visibilitychange', () => {
     showAuth(hash === 'signup' ? 'signup' : 'login');
   })();
 
+  // Follow OS theme changes while the user hasn't picked a theme explicitly.
+  try {
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const onSchemeChange = (event) => {
+      let stored = null;
+      try {
+        stored = localStorage.getItem('openkanban-theme');
+      } catch {
+        /* ignore */
+      }
+      if (stored) return;
+      rootEl.classList.toggle('dark', event.matches);
+      rootEl.style.colorScheme = event.matches ? 'dark' : 'light';
+      applyAccent();
+      updateThemeToggles();
+    };
+    if (mq.addEventListener) mq.addEventListener('change', onSchemeChange);
+  } catch {
+    /* ignore */
+  }
+
+  rootEl.style.colorScheme = isDarkTheme() ? 'dark' : 'light';
   setInterval(updateSyncUI, 10000);
 })();

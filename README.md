@@ -26,6 +26,7 @@ Every account's board data lives in its **own SQLite database** — never in sha
 - **Tailwind CSS v4** — compiled ahead of time into `public/styles.css`; no CDN and no runtime CSS framework.
 - **Tight desktop UI** — 224 px sidebar, 48 px top bar, 40 px filter bar, full-height lanes with internal scroll.
 - **Responsive** — mobile drawer navigation, snap-scrolling lanes, stacked card list on phones, full-width task panel, split auth layout on desktop.
+- **Light & dark theme** — switch with the sun/moon icon beside **Sign out** (and on the auth screen). Follows your OS preference until you choose; your choice is saved in `localStorage` and applied before first paint by `public/theme.js`.
 - **Kanesy seed** — the first account on a fresh deployment receives your Kanesy board (from `seed/kanesy.json`); later accounts get a starter "My Board" space.
 
 ## Run locally
@@ -133,7 +134,8 @@ migrations/                    D1 migrations (0001 initial, 0002 drop board tabl
 wrangler.toml                  Cloudflare Worker + D1 + Durable Object + assets config
 src/app.css                    Tailwind v4 source (tokens + component classes)
 public/index.html              App shell + SVG icon sprite
-public/app.js                  Client app (auth, views, panel, modals, DnD, polling)
+public/app.js                  Client app (auth, views, panel, modals, DnD, polling, theme toggle)
+public/theme.js                Tiny pre-paint script that applies the saved/system theme
 public/styles.css              Compiled Tailwind CSS (npm run build:css)
 public/favicon.svg             Icon
 seed/kanesy.json               OpenBoard board snapshot for first-account seeding

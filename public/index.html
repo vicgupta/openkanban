@@ -6,7 +6,9 @@
   <title>OpenKanban</title>
   <meta name="description" content="OpenKanban — a fast, collaborative project board for you and your team.">
   <meta name="theme-color" content="#111629">
+  <meta name="color-scheme" content="light dark">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <script src="/theme.js"></script>
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
@@ -42,6 +44,8 @@
     <symbol id="i-user" viewBox="0 0 24 24"><path d="M20 21a8 8 0 0 0-16 0"/><circle cx="12" cy="7" r="4"/></symbol>
     <symbol id="i-arrow-right" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></symbol>
     <symbol id="i-chevrons" viewBox="0 0 24 24"><path d="M6 17l5-5-5-5"/><path d="M13 17l5-5-5-5"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.9 4.9 1.4 1.4"/><path d="m17.7 17.7 1.4 1.4"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.3 17.7-1.4 1.4"/><path d="m19.1 4.9-1.4 1.4"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></symbol>
   </svg>
 
   <div id="auth-root" class="hidden h-dvh overflow-y-auto"></div>
@@ -49,7 +53,7 @@
   <div id="app-root" class="hidden h-dvh w-full overflow-hidden lg:flex">
     <aside id="sidebar" class="sidebar-bg grain fixed inset-y-0 left-0 z-40 flex w-60 -translate-x-full flex-col overflow-hidden text-white shadow-2xl transition-transform duration-200 ease-out lg:static lg:z-auto lg:translate-x-0 lg:shadow-none" aria-label="Workspace">
       <div class="relative z-10 flex h-12 shrink-0 items-center gap-2.5 px-3">
-        <span class="grid h-8 w-8 place-items-center rounded-[10px] bg-gradient-to-br from-accent to-accent-ink text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.35),0_6px_14px_-6px_rgba(0,0,0,0.6)]">
+        <span class="brand-gradient grid h-8 w-8 place-items-center rounded-[10px] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.35),0_6px_14px_-6px_rgba(0,0,0,0.6)]">
           <svg class="icon h-[19px] w-[19px]" aria-hidden="true"><use href="#i-logo"></use></svg>
         </span>
         <span class="flex flex-col leading-tight">
@@ -91,7 +95,7 @@
         <div class="order-3 flex w-full min-w-0 items-center sm:order-none sm:ml-auto sm:w-auto sm:flex-1 sm:max-w-[320px] md:max-w-[360px]">
           <div class="relative flex w-full items-center">
             <svg class="icon pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-muted" aria-hidden="true"><use href="#i-search"></use></svg>
-            <input id="search-input" type="search" placeholder="Search tasks, notes, keywords&hellip;" class="h-8 w-full rounded-lg border border-line bg-white/85 pl-8 pr-12 text-xs text-ink outline-none transition placeholder:text-muted/55 hover:border-line-strong focus:border-accent focus:ring-2 focus:ring-accent/15" autocomplete="off" spellcheck="false" aria-label="Search tasks" aria-controls="view">
+            <input id="search-input" type="search" placeholder="Search tasks, notes, keywords&hellip;" class="h-8 w-full rounded-lg border border-line bg-surface/85 pl-8 pr-12 text-xs text-ink outline-none transition placeholder:text-muted/55 hover:border-line-strong focus:border-accent focus:ring-2 focus:ring-accent/15" autocomplete="off" spellcheck="false" aria-label="Search tasks" aria-controls="view">
             <kbd id="search-kbd" class="pointer-events-none absolute right-2 hidden rounded border border-line bg-surface-2 px-1.5 py-0.5 text-[10px] font-semibold text-muted sm:inline-block">&#8984;K</kbd>
           </div>
         </div>
@@ -107,15 +111,15 @@
     </div>
 
     <div id="scrim" class="fixed inset-0 z-40 hidden bg-slate-950/35 backdrop-blur-[1.5px]"></div>
-    <aside id="panel" class="fixed inset-y-0 right-0 z-50 flex w-full translate-x-full flex-col border-l border-line bg-white shadow-pop transition-transform duration-300 ease-out sm:w-[420px] md:w-[440px]" aria-hidden="true"></aside>
+    <aside id="panel" class="fixed inset-y-0 right-0 z-50 flex w-full translate-x-full flex-col border-l border-line bg-panel shadow-pop transition-transform duration-300 ease-out sm:w-[420px] md:w-[440px]" aria-hidden="true"></aside>
   </div>
 
   <div id="modal-root"></div>
 
-  <div id="toast" class="toast pointer-events-none fixed bottom-4 left-1/2 z-[70] max-w-[calc(100vw-2rem)] -translate-x-1/2 rounded-lg bg-ink px-3.5 py-2 text-xs font-medium text-white shadow-pop" role="status" aria-live="polite"></div>
+  <div id="toast" class="toast pointer-events-none fixed bottom-4 left-1/2 z-[70] max-w-[calc(100vw-2rem)] -translate-x-1/2 rounded-lg px-3.5 py-2 text-xs font-medium shadow-pop" role="status" aria-live="polite"></div>
 
   <noscript>
-    <div class="fixed inset-x-4 bottom-4 z-[90] rounded-xl border border-line bg-white p-4 text-center text-sm text-ink shadow-pop">
+    <div class="fixed inset-x-4 bottom-4 z-[90] rounded-xl border border-line bg-surface p-4 text-center text-sm text-ink shadow-pop">
       OpenKanban needs JavaScript enabled to render your board.
     </div>
   </noscript>
