@@ -4,6 +4,13 @@ A hosted, multi-user project board with email/password accounts, per-account spa
 
 **Live:** <https://openkanban.vicgupta.workers.dev>
 
+
+## Documentation for agents & LLMs
+
+- **[docs/API.md](docs/API.md)** — complete API reference written for agents: API-key auth, every endpoint, schemas, enums, error codes, limits, worked Python/JS examples, and caveats. Served live at <https://openkanban.vicgupta.workers.dev/docs/api.md> (run `npm run docs:sync` after editing).
+- **[llms.txt](public/llms.txt)** — short LLM quick-reference served at <https://openkanban.vicgupta.workers.dev/llms.txt>.
+- **[AGENTS.md](AGENTS.md)** — repo guide for coding agents: architecture, storage rules, commands, deployment cautions, frontend/theme conventions, testing checklist. Served live at <https://openkanban.vicgupta.workers.dev/AGENTS.md>.
+
 ## Per-user SQLite
 
 Every account's board data lives in its **own SQLite database** — never in shared tables with other users.

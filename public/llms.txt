@@ -1,0 +1,58 @@
+# OpenKanban — agent & LLM quick reference
+
+OpenKanban is a project board API (spaces → lanes → tasks with labels, groups, priorities, due dates, notes, history).
+Full API reference: https://openkanban.vicgupta.workers.dev/docs/api.md
+Repo & agent guide: https://openkanban.vicgupta.workers.dev/AGENTS.md (source: https://github.com/vicgupta/openkanban)
+
+## Base URL
+https://openkanban.vicgupta.workers.dev
+
+## Authentication
+All board endpoints require an API key (or the browser session cookie):
+  Authorization: Bearer ok_...
+or
+  X-API-Key: ok_...
+
+Create/revoke keys (requires a signed-in session, NOT an API key):
+  POST   /api/auth/login   {"email","password"}   -> sets ok_session cookie
+  POST   /api/keys         {"name"?}              -> {"key":{id,name,prefix,...},"secret":"ok_..."}  (secret shown once)
+  GET    /api/keys                                -> {"keys":[...]}
+  DELETE /api/keys/:id                            -> {"ok":true}
+Keys have full read/write access to the owning account's boards, survive logout, and are limited to 20 active keys.
+
+## Board endpoints (session cookie OR API key)
+  GET    /api/board
+  POST   /api/projects                               {"name","color"?}
+  POST   /api/projects/:id/groups                    {"name","description"?}   (alias: /modules)
+  POST   /api/projects/:id/labels                    {"name","color"?}
+  POST   /api/projects/:id/tasks                     {"title","notes"?,"laneId"?,"priority"?,"groupId"?,"labelIds"?,"dueDate"?}
+  PATCH  /api/tasks/:id                              any of title, notes, laneId, priority, groupId, labelIds, dueDate
+  POST   /api/tasks/:id/archive
+  POST   /api/tasks/:id/restore
+  DELETE /api/tasks/:id
+
+## Auth endpoints
+  GET  /api/health
+  GET  /api/auth/me
+  POST /api/auth/signup   {"name"?,"email","password"}
+  POST /api/auth/login    {"email","password"}
+  POST /api/auth/logout
+
+## Conventions
+- JSON only; write bodies need Content-Type: application/json; max 128 KB.
+- Errors: {"error":"message"} with 400/401/403/404/409/413/429/500.
+- IDs are UUIDs; always GET /api/board first and reuse real project.id, lane.id, groupId, label.id, task.id.
+- priority: none | low | medium | high | urgent
+- lane status: backlog | todo | doing | done  (move tasks with PATCH {"laneId":...})
+- dueDate: YYYY-MM-DD; timestamps are epoch milliseconds.
+- Archived tasks stay in /api/board with archivedAt set; DELETE is permanent.
+- Clearing fields: {"groupId":null}, {"dueDate":null}, {"labelIds":[]}.
+- Set a normal User-Agent (browser-like); default Python-urllib UA can be blocked by Cloudflare before reaching the API.
+- No endpoint exists to rename/delete spaces, lanes, groups, or labels.
+- Groups were previously called Modules: API also returns legacy "modules"/"moduleId"/"moduleName" aliases.
+
+## Minimal example
+curl -s https://openkanban.vicgupta.workers.dev/api/board -H "Authorization: Bearer ok_YOUR_KEY"
+curl -s -X POST https://openkanban.vicgupta.workers.dev/api/projects \
+  -H "Authorization: Bearer ok_YOUR_KEY" -H 'Content-Type: application/json' \
+  -d '{"name":"Client Work","color":"teal"}'
