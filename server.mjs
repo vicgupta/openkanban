@@ -506,7 +506,7 @@ const CSP = [
 /* ------------------------------------------------------------------ */
 
 const TASK_ROUTE = /^\/api\/tasks\/([^/]+)(?:\/(archive|restore))?$/;
-const PROJECT_CHILD_ROUTE = /^\/api\/projects\/([^/]+)\/(tasks|labels|groups)$/;
+const PROJECT_CHILD_ROUTE = /^\/api\/projects\/([^/]+)\/(tasks|labels|groups|modules)$/;
 
 async function handleApi(req, res, url) {
   const { pathname } = url;
@@ -555,7 +555,7 @@ async function handleApi(req, res, url) {
       await handleCreateLabel(req, res);
       return;
     }
-    if (match[2] === 'groups' && method === 'POST') {
+    if ((match[2] === 'groups' || match[2] === 'modules') && method === 'POST') {
       await handleCreateGroup(req, res);
       return;
     }

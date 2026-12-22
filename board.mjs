@@ -317,6 +317,8 @@ export function readBoard(db) {
       lanes: lanes.map((l) => ({ id: l.id, name: l.name, status: l.status })),
       labels: labels.map((l) => ({ id: l.id, name: l.name, color: l.color })),
       groups: groups.map((m) => ({ id: m.id, name: m.name, description: m.description || '' })),
+      // Legacy alias kept so clients with a cached pre-rename JS bundle keep working.
+      modules: groups.map((m) => ({ id: m.id, name: m.name, description: m.description || '' })),
       tasks: tasks.map((t) => {
         const group = t.module_id ? groupById.get(t.module_id) : null;
         const lane = laneById.get(t.lane_id) || null;
@@ -335,6 +337,9 @@ export function readBoard(db) {
           archivedAt: t.archived_at || null,
           groupId: t.module_id || null,
           groupName: group ? group.name : null,
+          // Legacy aliases for clients cached before the Module → Group rename.
+          moduleId: t.module_id || null,
+          moduleName: group ? group.name : null,
           labels: (labelsByTask.get(t.id) || []).map((id) => labelById.get(id)).filter(Boolean).map((l) => ({ id: l.id, name: l.name, color: l.color })),
           history: historyByTask.get(t.id) || [],
         };
@@ -423,7 +428,8 @@ export function createTask(db, projectId, body, actor = 'web') {
 
   return db.transaction(() => {
     const lane = resolveLane(db, project.id, body.laneId, { allowDefault: true });
-    const groupRow = resolveGroup(db, project.id, body.groupId ?? null);
+    const groupInput = Object.hasOwn(body, 'groupId') ? body.groupId : body.moduleId;
+    const groupRow = resolveGroup(db, project.id, groupInput ?? null);
     const labelRows = resolveLabels(db, project.id, body.labelIds ?? []);
     const number = (db.get('SELECT COALESCE(MAX(number), 0) AS m FROM task WHERE project_id = ?', [project.id])?.m ?? 0) + 1;
     const sort = (db.get('SELECT COALESCE(MAX(sort_order), -1) AS m FROM task WHERE project_id = ?', [project.id])?.m ?? -1) + 1;
@@ -488,8 +494,9 @@ export function updateTask(db, taskId, body, actor = 'web') {
         history.push(['status', oldLane ? oldLane.name : '', lane.name]);
       }
     }
-    if (Object.hasOwn(body, 'groupId')) {
-      const group = resolveGroup(db, project.id, body.groupId);
+    if (Object.hasOwn(body, 'groupId') || Object.hasOwn(body, 'moduleId')) {
+      const groupValue = Object.hasOwn(body, 'groupId') ? body.groupId : body.moduleId;
+      const group = resolveGroup(db, project.id, groupValue);
       const newId = group ? group.id : null;
       if (newId !== (task.module_id || null)) {
         updates.module_id = newId;

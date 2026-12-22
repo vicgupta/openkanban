@@ -165,6 +165,8 @@ Authenticated (session cookie, scoped to the signed-in user's own SQLite databas
 - `POST /api/projects/:id/labels` `{ name, color? }`
 - `POST /api/projects/:id/groups` `{ name, description? }`
 
+Backward compatibility: responses also include legacy `modules` / `moduleId` / `moduleName` aliases, `POST /api/projects/:id/modules` and `moduleId` inputs are still accepted, and `public/index.html` loads assets with a `?v=` cache-busting query so stale cached bundles recover on reload.
+
 ## Keyboard shortcuts
 
 - `⌘K` / `Ctrl K` — focus search

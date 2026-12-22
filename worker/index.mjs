@@ -528,7 +528,7 @@ async function handleDeleteTask(request, env, taskId) {
 /* ------------------------------------------------------------------ */
 
 const TASK_ROUTE = /^\/api\/tasks\/([^/]+)(?:\/(archive|restore))?$/;
-const PROJECT_CHILD_ROUTE = /^\/api\/projects\/([^/]+)\/(tasks|labels|groups)$/;
+const PROJECT_CHILD_ROUTE = /^\/api\/projects\/([^/]+)\/(tasks|labels|groups|modules)$/;
 
 async function handleApi(request, env, url) {
   await ensureSchema(env);
@@ -555,7 +555,7 @@ async function handleApi(request, env, url) {
   if (match) {
     if (match[2] === 'tasks' && method === 'POST') return handleCreateTask(request, env, match[1]);
     if (match[2] === 'labels' && method === 'POST') return handleCreateLabel(request, env, match[1]);
-    if (match[2] === 'groups' && method === 'POST') return handleCreateGroup(request, env, match[1]);
+    if ((match[2] === 'groups' || match[2] === 'modules') && method === 'POST') return handleCreateGroup(request, env, match[1]);
   }
 
   match = pathname.match(TASK_ROUTE);

@@ -1886,7 +1886,21 @@ function renderAll() {
 /* Data loading                                                       */
 /* ------------------------------------------------------------------ */
 
+function normalizeBoard(board) {
+  const projects = (Array.isArray(board && board.projects) ? board.projects : []).map((p) => ({
+    ...p,
+    groups: Array.isArray(p.groups) ? p.groups : (Array.isArray(p.modules) ? p.modules : []),
+    tasks: (Array.isArray(p.tasks) ? p.tasks : []).map((t) => ({
+      ...t,
+      groupId: t.groupId ?? t.moduleId ?? null,
+      groupName: t.groupName ?? t.moduleName ?? null,
+    })),
+  }));
+  return { generatedAt: board && board.generatedAt, projects };
+}
+
 function reconcileBoard(board) {
+  board = normalizeBoard(board);
   const prev = state.data ? JSON.stringify(state.data.projects) : null;
   const next = JSON.stringify(board.projects);
   if (prev === next) return false;
