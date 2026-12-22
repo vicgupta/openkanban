@@ -11,7 +11,7 @@ Every account's board data lives in its **own SQLite database** — never in sha
 | Runtime | Accounts, sessions, rate limits | Each user's boards |
 |---|---|---|
 | **Node / Docker** | `data/app.sqlite` (central auth DB) | `data/users/<userId>.sqlite` — one SQLite file per user |
-| **Cloudflare Workers** | D1 database `openkanban-db` (auth only) | One SQLite-backed **Durable Object** per user (`UserBoard`, binding `USER_BOARD`), with its own embedded SQLite storage |
+| **Cloudflare Workers** | D1 database `openkanban-db` (auth only) | One SQLite-backed **Durable Object** per user (`UserBoardV3`, binding `USER_BOARD`), with its own embedded SQLite storage |
 
 - The shared board engine is `board.mjs`; both Node and the Durable Object run it through a tiny synchronous adapter.
 - On Node, `openUserDatabase()` opens `data/users/<user-uuid>.sqlite` (plus the usual `-wal`/`-shm` sidecars) only for the signed-in user's requests, creates the board schema on first use, and closes it after. User IDs come from the server-side session, never from request input.
@@ -71,10 +71,10 @@ npm run import-openboard -- --email you@example.com --project KAN --replace
 
 Live at **<https://openkanban.vicgupta.workers.dev>** (Worker `openkanban` on the `vicgupta` workers.dev subdomain).
 
-- `worker/index.mjs` — account/session API, routing, the `UserBoard` Durable Object, and the per-user RPC dispatcher.
+- `worker/index.mjs` — account/session API, routing, the `UserBoardV3` Durable Object, and the per-user RPC dispatcher.
 - `worker/db.mjs` — central D1 schema (accounts, sessions, rate limits, meta).
 - `board.mjs` — shared board engine used inside each Durable Object.
-- `wrangler.toml` — Worker, `DB` D1 binding, `ASSETS` static assets, `USER_BOARD` Durable Object binding, and the `v1` migration with `new_sqlite_classes = ["UserBoard"]`.
+- `wrangler.toml` — Worker, `DB` D1 binding, `ASSETS` static assets, `USER_BOARD` Durable Object binding, and migrations: `v1` created `UserBoard`, `v2` deleted it, `v3` created `UserBoardV2`, `v4` deleted it, and `v5` created the current `UserBoardV3` namespace.
 - `migrations/0001_init.sql` — original auth + board schema for D1 (historical).
 - `migrations/0002_user_boards_durable_object.sql` — drops board tables from D1 now that each user's data lives in their own Durable Object.
 
@@ -129,7 +129,7 @@ Not included yet: email verification, password reset emails, OAuth/SSO, 2FA, rea
 server.mjs                     Node server: auth, API, static files, security headers
 db.mjs                         Node auth DB + per-user SQLite file opener + adapter
 board.mjs                      Shared board engine (schema, tasks, projects, import, starter)
-worker/index.mjs               Cloudflare Worker: auth, routing, UserBoard Durable Object
+worker/index.mjs               Cloudflare Worker: auth, routing, UserBoardV3 Durable Object
 worker/db.mjs                  Central D1 schema for accounts/sessions/rate limits/meta
 migrations/                    D1 migrations (0001 initial, 0002 drop board tables)
 wrangler.toml                  Cloudflare Worker + D1 + Durable Object + assets config

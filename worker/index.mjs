@@ -300,7 +300,7 @@ function sqlAdapter(ctx) {
  * Its embedded SQLite database holds only that user's projects and tasks —
  * a separate database per user, never shared with another account.
  */
-export class UserBoard extends DurableObject {
+export class UserBoardV3 extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
     this.ctx = ctx;
@@ -319,7 +319,7 @@ export class UserBoard extends DurableObject {
       return Response.json(result);
     } catch (err) {
       if (err instanceof BoardError) return Response.json({ error: err.message }, { status: err.status });
-      console.error('UserBoard error:', err && err.stack ? err.stack : err);
+      console.error('UserBoardV3 error:', err && err.stack ? err.stack : err);
       return Response.json({ error: 'Something went wrong on the server. Please try again.' }, { status: 500 });
     }
   }

@@ -14,13 +14,30 @@ database_name = "openkanban-db"
 database_id = "393c09cf-32f5-4efb-b41f-6f112398ab07"
 
 # One SQLite-backed Durable Object per user: each instance has its own embedded SQLite database.
+# Class UserBoardV3 is the current, clean namespace (v1/v2/v3 classes were deleted during the reset).
 [[durable_objects.bindings]]
 name = "USER_BOARD"
-class_name = "UserBoard"
+class_name = "UserBoardV3"
 
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["UserBoard"]
+
+[[migrations]]
+tag = "v2"
+deleted_classes = ["UserBoard"]
+
+[[migrations]]
+tag = "v3"
+new_sqlite_classes = ["UserBoardV2"]
+
+[[migrations]]
+tag = "v4"
+deleted_classes = ["UserBoardV2"]
+
+[[migrations]]
+tag = "v5"
+new_sqlite_classes = ["UserBoardV3"]
 
 [vars]
 SEED_FIRST_USER = "kanesy"
