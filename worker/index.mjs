@@ -243,6 +243,7 @@ async function getAuth(request, env) {
   `).bind(id).first();
   if (!row || row.expires_at <= Date.now()) return null;
   return {
+    authType: 'session',
     sessionId: row.session_id,
     user: { id: row.id, email: row.email, name: row.name || '', createdAt: row.created_at },
   };
@@ -251,6 +252,87 @@ async function getAuth(request, env) {
 function requireUser(request) {
   if (!request.auth) throw new HttpError(401, 'Please sign in to continue.');
   return request.auth.user;
+}
+
+function requireSession(request) {
+  const user = requireUser(request);
+  if (request.auth && request.auth.authType === 'api_key') {
+    throw new HttpError(403, 'API key management requires a signed-in session.');
+  }
+  return user;
+}
+
+/* ------------------------------------------------------------------ */
+/* API keys (stored hashed in D1; Authorization: Bearer or X-API-Key) */
+/* ------------------------------------------------------------------ */
+
+function extractApiKey(request) {
+  const authHeader = String(request.headers.get('authorization') || '').trim();
+  if (authHeader) {
+    const match = authHeader.match(/^Bearer\s+(.+)$/i);
+    if (!match) throw new HttpError(401, 'Invalid Authorization header. Use: Authorization: Bearer <key>.');
+    return match[1].trim();
+  }
+  return String(request.headers.get('x-api-key') || '').trim() || null;
+}
+
+async function getApiKeyAuth(env, key) {
+  if (!key || key.length > 200) throw new HttpError(401, 'Invalid or revoked API key.');
+  const row = await env.DB.prepare(`
+    SELECT k.id AS key_id, k.last_used_at, u.id, u.email, u.name, u.created_at
+    FROM api_key k JOIN user u ON u.id = k.user_id WHERE k.key_hash = ?
+  `).bind(await sha256Hex(key)).first();
+  if (!row) throw new HttpError(401, 'Invalid or revoked API key.');
+  const now = Date.now();
+  if (!row.last_used_at || now - row.last_used_at > 5 * 60 * 1000) {
+    await env.DB.prepare('UPDATE api_key SET last_used_at = ? WHERE id = ?').bind(now, row.key_id).run();
+  }
+  return {
+    authType: 'api_key',
+    keyId: row.key_id,
+    sessionId: null,
+    user: { id: row.id, email: row.email, name: row.name || '', createdAt: row.created_at },
+  };
+}
+
+function cleanKeyName(value) {
+  if (value === undefined || value === null) return 'API key';
+  if (typeof value !== 'string') throw new HttpError(400, 'Key name must be text.');
+  const trimmed = value.trim();
+  if (trimmed.length > 60) throw new HttpError(400, 'Key name must be 60 characters or fewer.');
+  return trimmed.replace(/\s+/g, ' ') || 'API key';
+}
+
+async function handleListKeys(request, env) {
+  const user = requireSession(request);
+  const { results } = await env.DB.prepare('SELECT id, name, prefix, created_at, last_used_at FROM api_key WHERE user_id = ? ORDER BY created_at DESC').bind(user.id).all();
+  return json({
+    keys: results.map((k) => ({
+      id: k.id, name: k.name, prefix: k.prefix, createdAt: k.created_at, lastUsedAt: k.last_used_at || null,
+    })),
+  });
+}
+
+async function handleCreateKey(request, env) {
+  const user = requireSession(request);
+  const body = await readJsonBody(request);
+  const name = cleanKeyName(body.name);
+  const countRow = await env.DB.prepare('SELECT COUNT(*) AS c FROM api_key WHERE user_id = ?').bind(user.id).first();
+  if ((countRow?.c || 0) >= 20) throw new HttpError(400, 'You can have up to 20 API keys. Revoke one before creating another.');
+  const secret = `ok_${randomToken(32)}`;
+  const id = crypto.randomUUID();
+  const now = Date.now();
+  const prefix = secret.slice(0, 10);
+  await env.DB.prepare('INSERT INTO api_key (id, user_id, name, prefix, key_hash, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+    .bind(id, user.id, name, prefix, await sha256Hex(secret), now).run();
+  return json({ key: { id, name, prefix, createdAt: now, lastUsedAt: null }, secret }, 201);
+}
+
+async function handleDeleteKey(request, env, keyId) {
+  const user = requireSession(request);
+  const result = await env.DB.prepare('DELETE FROM api_key WHERE id = ? AND user_id = ?').bind(String(keyId), user.id).run();
+  if (!result.meta || Number(result.meta.changes) === 0) throw new HttpError(404, 'API key not found.');
+  return json({ ok: true });
 }
 
 function actorName(user) {
@@ -529,6 +611,7 @@ async function handleDeleteTask(request, env, taskId) {
 
 const TASK_ROUTE = /^\/api\/tasks\/([^/]+)(?:\/(archive|restore))?$/;
 const PROJECT_CHILD_ROUTE = /^\/api\/projects\/([^/]+)\/(tasks|labels|groups|modules)$/;
+const API_KEY_ROUTE = /^\/api\/keys\/([^/]+)$/;
 
 async function handleApi(request, env, url) {
   await ensureSchema(env);
@@ -536,13 +619,18 @@ async function handleApi(request, env, url) {
   const method = request.method;
 
   if (method !== 'GET' && method !== 'HEAD') checkOrigin(request, url, env);
-  request.auth = await getAuth(request, env);
+  const apiKey = extractApiKey(request);
+  request.auth = apiKey ? await getApiKeyAuth(env, apiKey) : await getAuth(request, env);
 
   if (pathname === '/api/health' && method === 'GET') return json({ ok: true, time: Date.now() });
   if (pathname === '/api/auth/me' && method === 'GET') return json({ user: request.auth ? request.auth.user : null });
   if (pathname === '/api/auth/signup' && method === 'POST') return handleSignup(request, env, url);
   if (pathname === '/api/auth/login' && method === 'POST') return handleLogin(request, env, url);
   if (pathname === '/api/auth/logout' && method === 'POST') return handleLogout(request, env, url);
+  if (pathname === '/api/keys' && method === 'GET') return handleListKeys(request, env);
+  if (pathname === '/api/keys' && method === 'POST') return handleCreateKey(request, env);
+  const keyMatch = pathname.match(API_KEY_ROUTE);
+  if (keyMatch && method === 'DELETE') return handleDeleteKey(request, env, keyMatch[1]);
 
   if (pathname === '/api/board' && method === 'GET') {
     const user = requireUser(request);

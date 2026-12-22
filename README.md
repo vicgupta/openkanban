@@ -21,6 +21,7 @@ Every account's board data lives in its **own SQLite database** — never in sha
 ## Features
 
 - **Email/password accounts** — sign up, sign in, sign out, 30-day sessions, rate-limited login, CSRF origin checks, security headers. Passwords use `scrypt` on Node and PBKDF2-SHA256 (100,000 iterations) on Workers.
+- **API keys** — create and revoke per-account keys from **API keys** in the sidebar; call the API with `Authorization: Bearer <key>` or `X-API-Key: <key>`.
 - **Editable board** — create spaces/tasks/labels/groups; edit title, Markdown notes, lane, priority, group, due date, labels; drag cards between lanes on desktop; archive/restore; delete with confirmation; History on every task.
 - **Views** — Board, List, Groups, Labels; search (`⌘K`) and label/group/archived filters.
 - **Tailwind CSS v4** — compiled ahead of time into `public/styles.css`; no CDN and no runtime CSS framework.
@@ -120,6 +121,7 @@ For consistent backups: `sqlite3 data/app.sqlite ".backup backup-app.sqlite"` an
 - State-changing API calls check the `Origin` header when a browser sends one and require JSON bodies.
 - Security headers on every response: strict CSP (`script-src 'self'`), `X-Content-Type-Options`, `X-Frame-Options: DENY`, `Referrer-Policy`, `Permissions-Policy`, HSTS.
 - Request bodies are capped at 128 KB; titles, notes, labels, and dates are validated and length-limited; note Markdown is HTML-escaped before formatting.
+- API keys look like `ok_<base64url>`; only their SHA-256 hash and a short display prefix are stored (shown once on creation). Keys have full access to the owning account's boards, are limited to 20 active keys per account, can be revoked instantly, and keep working after a browser logout until revoked. Managing keys (list/create/delete) requires a signed-in browser session, not an API key.
 
 Not included yet: email verification, password reset emails, OAuth/SSO, 2FA, real-time websockets (the board polls every 5 seconds and refreshes after mutations).
 
@@ -131,7 +133,7 @@ db.mjs                         Node auth DB + per-user SQLite file opener + adap
 board.mjs                      Shared board engine (schema, tasks, projects, import, starter)
 worker/index.mjs               Cloudflare Worker: auth, routing, UserBoardV3 Durable Object
 worker/db.mjs                  Central D1 schema for accounts/sessions/rate limits/meta
-migrations/                    D1 migrations (0001 initial, 0002 drop board tables)
+migrations/                    D1 migrations (0001 initial, 0002 drop board tables, 0003 API keys)
 wrangler.toml                  Cloudflare Worker + D1 + Durable Object + assets config
 src/app.css                    Tailwind v4 source (tokens + component classes)
 public/index.html              App shell + SVG icon sprite
@@ -155,8 +157,11 @@ Public:
 - `POST /api/auth/logout`
 - `GET /api/auth/me` → `{ user }` or `{ user: null }`
 
-Authenticated (session cookie, scoped to the signed-in user's own SQLite database):
+Authenticated (session cookie, or `Authorization: Bearer <key>` / `X-API-Key: <key>` for board routes; scoped to the signed-in user's own data):
 
+- `GET /api/keys` — list active API keys (id, name, prefix, createdAt, lastUsedAt) — **session only**
+- `POST /api/keys` `{ name? }` — create a key, returns `{ key, secret }` once — **session only**
+- `DELETE /api/keys/:id` — revoke a key — **session only**
 - `GET /api/board` — spaces with lanes, labels, groups, tasks (including archived), and history
 - `POST /api/projects` `{ name, color? }`
 - `POST /api/projects/:id/tasks` `{ title, notes?, laneId?, priority?, groupId?, labelIds?, dueDate? }`

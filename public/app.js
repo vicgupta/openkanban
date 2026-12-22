@@ -78,6 +78,8 @@ const state = {
   draggingId: null,
   pendingProject: null,
   pendingTask: null,
+  apiKeys: [],
+  newApiKeySecret: '',
 };
 
 let pollTimer = null;
@@ -1518,7 +1520,91 @@ function openModal(modal) {
 
 function closeModal() {
   state.modal = null;
+  state.newApiKeySecret = '';
   modalRoot.innerHTML = '';
+}
+
+async function openApiKeysModal() {
+  closeSidebar();
+  try {
+    const res = await authedApi('/api/keys');
+    state.apiKeys = Array.isArray(res.keys) ? res.keys : [];
+  } catch (err) {
+    if (err.status !== 401) showToast(err.message || 'Could not load API keys');
+    return;
+  }
+  state.newApiKeySecret = '';
+  openModal({ type: 'api-keys' });
+}
+
+async function handleApiKeyFormSubmit(event) {
+  const form = event.target;
+  if (!form || form.id !== 'api-key-form') return;
+  event.preventDefault();
+  const name = String(new FormData(form).get('name') || '').trim();
+  const submit = modalRoot.querySelector('#api-key-submit');
+  modalError('');
+  if (submit) {
+    submit.disabled = true;
+    submit.textContent = 'Creating…';
+  }
+  try {
+    const res = await authedApi('/api/keys', { method: 'POST', body: { name } });
+    state.newApiKeySecret = res.secret;
+    state.apiKeys = [res.key, ...(state.apiKeys || []).filter((k) => k.id !== res.key.id)];
+    renderModal();
+    showToast('API key created — copy it now');
+    const copyBtn = modalRoot.querySelector('[data-action="copy-api-key"]');
+    if (copyBtn) copyBtn.focus({ preventScroll: true });
+  } catch (err) {
+    if (err.status === 401) return;
+    modalError(err.message || 'Could not create API key.');
+    if (submit) {
+      submit.disabled = false;
+      submit.innerHTML = `${icon('plus')}Create key`;
+    }
+  }
+}
+
+async function copyApiKey() {
+  if (!state.newApiKeySecret) return;
+  let ok = false;
+  try {
+    await navigator.clipboard.writeText(state.newApiKeySecret);
+    ok = true;
+  } catch {
+    ok = false;
+  }
+  if (!ok) {
+    try {
+      const area = document.createElement('textarea');
+      area.value = state.newApiKeySecret;
+      area.style.position = 'fixed';
+      area.style.opacity = '0';
+      document.body.appendChild(area);
+      area.select();
+      ok = document.execCommand('copy');
+      area.remove();
+    } catch {
+      ok = false;
+    }
+  }
+  showToast(ok ? 'API key copied to clipboard' : 'Could not copy — select the key and copy it manually');
+  const btn = modalRoot.querySelector('[data-action="copy-api-key"]');
+  if (ok && btn) btn.innerHTML = `${icon('check')}Copied`;
+}
+
+async function revokeApiKey(keyId, keyName) {
+  if (!keyId) return;
+  try {
+    await authedApi('/api/keys/' + encodeURIComponent(keyId), { method: 'DELETE' });
+    state.apiKeys = (state.apiKeys || []).filter((k) => k.id !== keyId);
+    renderModal();
+    showToast(`API key “${keyName || 'API key'}” revoked`);
+  } catch (err) {
+    if (err.status === 401) return;
+    modalError(err.message || 'Could not revoke API key.');
+  }
 }
 
 function modalError(message) {
@@ -1537,6 +1623,55 @@ function renderModal() {
   const modal = state.modal;
   if (!modal) {
     modalRoot.innerHTML = '';
+    return;
+  }
+  if (modal.type === 'api-keys') {
+    const keys = state.apiKeys || [];
+    const keyRows = keys.length
+      ? keys.map((k) => `<li class="flex items-center gap-2.5 border-b border-row-line py-2.5 last:border-b-0">
+          <span class="min-w-0 flex-1">
+            <span class="block truncate text-[13px] font-semibold text-ink">${esc(k.name)}</span>
+            <span class="mt-0.5 block truncate font-mono text-[10.5px] text-muted">${esc(k.prefix)}&hellip; &middot; Created ${esc(formatDate(k.createdAt))}${k.lastUsedAt ? ` &middot; Used ${esc(relTime(k.lastUsedAt))}` : ' &middot; Never used'}</span>
+          </span>
+          <button type="button" class="icon-btn h-7 w-7 text-muted transition hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-500/10" data-action="revoke-api-key" data-key-id="${esc(k.id)}" data-key-name="${esc(k.name)}" aria-label="Revoke ${esc(k.name)}" title="Revoke key">${icon('trash', 'h-3.5 w-3.5')}</button>
+        </li>`).join('')
+      : '<li class="py-4 text-center text-xs text-muted">No API keys yet.</li>';
+    const secretBox = state.newApiKeySecret ? `
+      <div class="mb-3 rounded-xl border border-emerald-200 bg-emerald-50 p-3 dark:border-emerald-500/30 dark:bg-emerald-500/10">
+        <p class="text-[11.5px] font-semibold text-emerald-800 dark:text-emerald-300">New API key created — copy it now. It won’t be shown again.</p>
+        <div class="mt-2 flex items-center gap-2">
+          <code class="min-w-0 flex-1 select-all overflow-x-auto whitespace-nowrap rounded-lg border border-emerald-200 bg-white px-2.5 py-1.5 font-mono text-[11px] text-ink dark:border-emerald-500/30 dark:bg-surface">${esc(state.newApiKeySecret)}</code>
+          <button type="button" class="btn btn-primary btn-sm shrink-0" data-action="copy-api-key">${icon('copy')}Copy</button>
+        </div>
+      </div>` : '';
+    modalRoot.innerHTML = `
+      <div class="fixed inset-0 z-[60] flex items-end justify-center bg-slate-950/45 p-0 backdrop-blur-[2px] sm:items-center sm:p-4" data-modal-backdrop>
+        <div class="flex max-h-[88dvh] w-full max-w-[480px] flex-col rounded-t-2xl border border-line bg-surface shadow-pop sm:rounded-2xl" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+          <div class="flex items-start gap-2.5 border-b border-line px-4 py-4 sm:px-5">
+            <span class="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-accent-soft text-accent">${icon('key', 'h-4 w-4')}</span>
+            <div class="min-w-0 flex-1">
+              <h2 id="modal-title" class="font-display text-[17px] font-semibold tracking-[-0.015em] text-ink">API keys</h2>
+              <p class="mt-0.5 text-[11.5px] leading-relaxed text-muted">Use a key as <code class="rounded bg-surface-2 px-1 py-0.5 font-mono text-[10.5px] text-ink-2">Authorization: Bearer &lt;key&gt;</code> or <code class="rounded bg-surface-2 px-1 py-0.5 font-mono text-[10.5px] text-ink-2">X-API-Key</code>. Keys have full access to your boards — keep them secret.</p>
+            </div>
+            <button type="button" class="icon-btn -mr-1 -mt-1 h-8 w-8" data-action="modal-cancel" aria-label="Close">${icon('close')}</button>
+          </div>
+          <div class="min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-5">
+            <p id="modal-error" class="alert-error mb-3 hidden" role="alert"></p>
+            ${secretBox}
+            <form id="api-key-form" class="flex items-end gap-2" novalidate>
+              <div class="min-w-0 flex-1">
+                <label class="field-label" for="api-key-name">New key name <span class="font-normal text-muted/70">(optional)</span></label>
+                <input id="api-key-name" name="name" type="text" class="field" maxlength="60" placeholder="e.g. Claude, Zapier, CLI" autocomplete="off">
+              </div>
+              <button type="submit" id="api-key-submit" class="btn btn-primary">${icon('plus')}Create key</button>
+            </form>
+            <div class="mt-4">
+              <h3 class="mb-1 text-[11px] font-semibold text-muted">Active keys</h3>
+              <ul class="flex flex-col">${keyRows}</ul>
+            </div>
+          </div>
+        </div>
+      </div>`;
     return;
   }
   const project = getProject();
@@ -2199,6 +2334,15 @@ document.addEventListener('click', (e) => {
     case 'modal-cancel':
       closeModal();
       break;
+    case 'open-api-keys':
+      openApiKeysModal();
+      break;
+    case 'copy-api-key':
+      copyApiKey();
+      break;
+    case 'revoke-api-key':
+      revokeApiKey(el.dataset.keyId, el.dataset.keyName);
+      break;
     case 'toggle-theme':
       toggleTheme();
       break;
@@ -2221,6 +2365,7 @@ panel.addEventListener('submit', (e) => {
 });
 
 modalRoot.addEventListener('submit', handleModalSubmit);
+modalRoot.addEventListener('submit', handleApiKeyFormSubmit);
 
 toolbar.addEventListener('change', (e) => {
   if (e.target && e.target.id === 'group-select') {

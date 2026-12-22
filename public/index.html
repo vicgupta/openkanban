@@ -8,8 +8,8 @@
   <meta name="theme-color" content="#111629">
   <meta name="color-scheme" content="light dark">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
-  <script src="/theme.js?v=4"></script>
-  <link rel="stylesheet" href="/styles.css?v=4">
+  <script src="/theme.js?v=5"></script>
+  <link rel="stylesheet" href="/styles.css?v=5">
 </head>
 <body>
   <svg class="absolute h-0 w-0 overflow-hidden" aria-hidden="true" focusable="false">
@@ -46,6 +46,8 @@
     <symbol id="i-chevrons" viewBox="0 0 24 24"><path d="M6 17l5-5-5-5"/><path d="M13 17l5-5-5-5"/></symbol>
     <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.9 4.9 1.4 1.4"/><path d="m17.7 17.7 1.4 1.4"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.3 17.7-1.4 1.4"/><path d="m19.1 4.9-1.4 1.4"/></symbol>
     <symbol id="i-moon" viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></symbol>
+    <symbol id="i-key" viewBox="0 0 24 24"><circle cx="7.5" cy="15.5" r="4.5"/><path d="M10.8 12.2L20 3"/><path d="M15.5 7.5l2.5 2.5"/><path d="M18.5 4.5L21 7"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></symbol>
   </svg>
 
   <div id="auth-root" class="hidden h-dvh overflow-y-auto"></div>
@@ -67,6 +69,11 @@
 
       <div id="project-switcher" class="dark-scroll relative z-10 flex max-h-[42%] flex-col gap-0.5 overflow-y-auto px-2.5 pb-2"></div>
       <nav id="nav" class="relative z-10 flex flex-col gap-0.5 px-2.5" aria-label="Views"></nav>
+
+      <button type="button" class="relative z-10 mx-2.5 mt-1 flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[13px] font-medium text-white/70 transition hover:bg-white/[0.07] hover:text-white" data-action="open-api-keys" title="API keys">
+        <svg class="icon h-4 w-4" aria-hidden="true"><use href="#i-key"></use></svg>
+        <span class="flex-1">API keys</span>
+      </button>
 
       <div class="min-h-3 flex-1"></div>
 
@@ -124,6 +131,6 @@
     </div>
   </noscript>
 
-  <script type="module" src="/app.js?v=4"></script>
+  <script type="module" src="/app.js?v=5"></script>
 </body>
 </html>
