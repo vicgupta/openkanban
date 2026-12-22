@@ -13,5 +13,14 @@ binding = "DB"
 database_name = "openkanban-db"
 database_id = "393c09cf-32f5-4efb-b41f-6f112398ab07"
 
+# One SQLite-backed Durable Object per user: each instance has its own embedded SQLite database.
+[[durable_objects.bindings]]
+name = "USER_BOARD"
+class_name = "UserBoard"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["UserBoard"]
+
 [vars]
 SEED_FIRST_USER = "kanesy"

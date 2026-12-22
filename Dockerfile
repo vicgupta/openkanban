@@ -1,6 +1,6 @@
-# OpenBoard Web — production image
-# Build:  docker build -t openboard-web .
-# Run:    docker run -p 8080:8080 -v openboard-data:/data -e TRUST_PROXY=1 openboard-web
+# OpenKanban — production image
+# Build:  docker build -t openkanban .
+# Run:    docker run -p 8080:8080 -v openboard-data:/data -e TRUST_PROXY=1 openkanban
 # The app needs a persistent volume at /data for its SQLite database. Run a single replica.
 
 FROM node:24-bookworm-slim

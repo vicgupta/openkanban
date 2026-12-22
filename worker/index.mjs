@@ -1,23 +1,29 @@
-// OpenBoard Web — Cloudflare Workers entry point.
-// Same API + auth as server.mjs, using D1 for storage and Web Crypto for passwords.
-// Static files are served from the `ASSETS` binding (public/), API lives under /api/*.
+// OpenKanban — Cloudflare Workers entry point.
+//
+// Storage model:
+//   - Central D1 database (binding DB): accounts, sessions, rate limits, first-user claim.
+//   - One SQLite-backed Durable Object per user (binding USER_BOARD, class UserBoard):
+//     each user's projects, lanes, labels, modules, tasks, and history live in that
+//     object's own embedded SQLite database. The shared board engine is ../board.mjs.
+//
+// Static files are served from the ASSETS binding (public/); API lives under /api/*.
 
+import { DurableObject } from 'cloudflare:workers';
 import seedFile from '../seed/kanesy.json';
+import { ensureSchema } from './db.mjs';
 import {
-  ensureSchema, createStarterWorkspace, createProject, createLabel, createModule,
-  importProjects, LABEL_COLORS, PROJECT_COLORS,
-} from './db.mjs';
+  BoardError, ensureBoardSchema, readBoard, createProject, createLabel, createModule,
+  createTask, updateTask, archiveTask, deleteTask, createStarterWorkspace, importProjects,
+} from '../board.mjs';
 
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
-const COOKIE_NAME = 'ob_session';
+const COOKIE_NAME = 'ok_session';
 const MAX_BODY_BYTES = 128 * 1024;
 const PBKDF2_ITERATIONS = 100000;
 // Precomputed PBKDF2 hash of a random throwaway string, used to keep login timing
 // similar when an email address does not exist. Not a real credential.
 const DUMMY_HASH = 'pbkdf2$100000$6ZnGzE3vcdu00wHAyxpNjg==$iM8SjJBOxo52BFyB7vR0h1R48UZ7KB6KW+nYU90nXB0=';
 
-const PRIORITIES = ['none', 'low', 'medium', 'high', 'urgent'];
-const PRIORITY_LABELS = { none: 'No priority', low: 'Low', medium: 'Medium', high: 'High', urgent: 'Urgent' };
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
 const CSP = [
@@ -202,7 +208,7 @@ function clientIp(request) {
 }
 
 /* ------------------------------------------------------------------ */
-/* Sessions + rate limiting (D1)                                      */
+/* Sessions + rate limiting (central D1)                              */
 /* ------------------------------------------------------------------ */
 
 function sessionCookie(token, maxAgeSeconds, url) {
@@ -265,7 +271,109 @@ async function rateLimit(env, key, limit, windowMs) {
 }
 
 /* ------------------------------------------------------------------ */
-/* Validation helpers                                                 */
+/* Per-user Durable Object                                            */
+/* ------------------------------------------------------------------ */
+
+// Adapter so the shared engine (board.mjs) can run on Durable Object SQLite storage.
+function sqlAdapter(ctx) {
+  const sql = ctx.storage.sql;
+  return {
+    all(query, params = []) {
+      return sql.exec(query, ...params).toArray();
+    },
+    get(query, params = []) {
+      const rows = sql.exec(query, ...params).toArray();
+      return rows.length ? rows[0] : null;
+    },
+    run(query, params = []) {
+      const cursor = sql.exec(query, ...params);
+      return { changes: Number(cursor.rowsWritten || 0) };
+    },
+    transaction(fn) {
+      return ctx.storage.transactionSync(fn);
+    },
+  };
+}
+
+/**
+ * One Durable Object instance per user (idFromName(userId)).
+ * Its embedded SQLite database holds only that user's projects and tasks —
+ * a separate database per user, never shared with another account.
+ */
+export class UserBoard extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env);
+    this.ctx = ctx;
+    this.env = env;
+    this.db = sqlAdapter(ctx);
+    ensureBoardSchema(this.db);
+  }
+
+  async fetch(request) {
+    const url = new URL(request.url);
+    const op = url.pathname.replace(/^\/+/, '');
+    try {
+      const text = request.method === 'POST' ? await request.text() : '';
+      const body = text ? JSON.parse(text) : {};
+      const result = this.dispatch(op, body);
+      return Response.json(result);
+    } catch (err) {
+      if (err instanceof BoardError) return Response.json({ error: err.message }, { status: err.status });
+      console.error('UserBoard error:', err && err.stack ? err.stack : err);
+      return Response.json({ error: 'Something went wrong on the server. Please try again.' }, { status: 500 });
+    }
+  }
+
+  dispatch(op, b) {
+    switch (op) {
+      case 'seed': {
+        if (Array.isArray(b.projects) && b.projects.length) {
+          try {
+            importProjects(this.db, b.projects, { actorFallback: 'OpenBoard import' });
+            return { ok: true, mode: 'seed' };
+          } catch (err) {
+            console.error('Seed import failed, creating starter workspace instead:', err);
+          }
+        }
+        createStarterWorkspace(this.db);
+        return { ok: true, mode: 'starter' };
+      }
+      case 'read':
+        return readBoard(this.db);
+      case 'create-project':
+        return { project: createProject(this.db, b) };
+      case 'create-label':
+        return { label: createLabel(this.db, b.projectId, b) };
+      case 'create-module':
+        return { module: createModule(this.db, b.projectId, b) };
+      case 'create-task':
+        return createTask(this.db, b.projectId, b, b.actor || 'web');
+      case 'update-task':
+        return updateTask(this.db, b.taskId, b, b.actor || 'web');
+      case 'archive-task':
+        return archiveTask(this.db, b.taskId, Boolean(b.archived), b.actor || 'web');
+      case 'delete-task':
+        return deleteTask(this.db, b.taskId);
+      default:
+        throw new BoardError(404, 'Unknown board operation.');
+    }
+  }
+}
+
+async function callUserBoard(env, userId, op, payload = {}) {
+  const stub = env.USER_BOARD.get(env.USER_BOARD.idFromName(userId));
+  const res = await stub.fetch(`https://board.internal/${op}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new HttpError(res.status, (data && data.error) || 'Request failed.');
+  return data;
+}
+
+/* ------------------------------------------------------------------ */
+/* Account validation + auth handlers                                 */
 /* ------------------------------------------------------------------ */
 
 function normalizeEmail(value) {
@@ -276,189 +384,13 @@ function validateEmail(email) {
   if (!email || email.length > 254 || !EMAIL_RE.test(email)) throw new HttpError(400, 'Enter a valid email address.');
 }
 
-function cleanName(value, { required = false, max = 80, label = 'Name' } = {}) {
-  if (value === undefined || value === null) {
-    if (required) throw new HttpError(400, `${label} is required.`);
-    return '';
-  }
-  if (typeof value !== 'string') throw new HttpError(400, `${label} must be text.`);
+function cleanAccountName(value) {
+  if (value === undefined || value === null) return '';
+  if (typeof value !== 'string') throw new HttpError(400, 'Name must be text.');
   const name = value.trim().replace(/\s+/g, ' ');
-  if (required && !name) throw new HttpError(400, `${label} is required.`);
-  if (name.length > max) throw new HttpError(400, `${label} must be ${max} characters or fewer.`);
+  if (name.length > 80) throw new HttpError(400, 'Name must be 80 characters or fewer.');
   return name;
 }
-
-function cleanTitle(value) {
-  if (typeof value !== 'string') throw new HttpError(400, 'Title is required.');
-  const title = value.trim().replace(/[ \t]+/g, ' ');
-  if (!title) throw new HttpError(400, 'Title is required.');
-  if (title.length > 200) throw new HttpError(400, 'Title must be 200 characters or fewer.');
-  return title;
-}
-
-function cleanNotes(value) {
-  if (value === undefined || value === null) return '';
-  if (typeof value !== 'string') throw new HttpError(400, 'Notes must be text.');
-  if (value.length > 20000) throw new HttpError(400, 'Notes must be 20,000 characters or fewer.');
-  return value.replace(/\r\n?/g, '\n');
-}
-
-function cleanPriority(value) {
-  if (!PRIORITIES.includes(value)) throw new HttpError(400, 'Choose a valid priority.');
-  return value;
-}
-
-function cleanDueDate(value) {
-  if (value === undefined || value === null || value === '') return null;
-  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) throw new HttpError(400, 'Due date must be a date like 2026-12-31.');
-  const date = new Date(`${value}T00:00:00Z`);
-  if (Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== value) throw new HttpError(400, 'Due date is not a real calendar date.');
-  return value;
-}
-
-function shortText(value, max = 240) {
-  const s = String(value ?? '');
-  return s.length > max ? `${s.slice(0, max)}…` : s;
-}
-
-async function getOwnedProject(env, userId, projectId) {
-  const project = await env.DB.prepare('SELECT * FROM project WHERE id = ? AND owner_id = ?').bind(String(projectId), userId).first();
-  if (!project) throw new HttpError(404, 'Space not found.');
-  return project;
-}
-
-async function getOwnedTask(env, userId, taskId) {
-  const task = await env.DB.prepare(`
-    SELECT t.*, p.key AS project_key, p.owner_id FROM task t JOIN project p ON p.id = t.project_id
-    WHERE t.id = ? AND p.owner_id = ?
-  `).bind(String(taskId), userId).first();
-  if (!task) throw new HttpError(404, 'Task not found.');
-  return task;
-}
-
-async function resolveLane(env, projectId, laneId, { allowDefault = false } = {}) {
-  if (laneId === undefined || laneId === null || laneId === '') {
-    if (!allowDefault) throw new HttpError(400, 'Choose a lane.');
-    const lane = await env.DB.prepare("SELECT * FROM lane WHERE project_id = ? ORDER BY CASE status WHEN 'todo' THEN 0 ELSE 1 END, sort_order LIMIT 1").bind(projectId).first();
-    if (!lane) throw new HttpError(400, 'This space has no lanes.');
-    return lane;
-  }
-  const lane = await env.DB.prepare('SELECT * FROM lane WHERE id = ? AND project_id = ?').bind(String(laneId), projectId).first();
-  if (!lane) throw new HttpError(400, 'That lane does not exist in this space.');
-  return lane;
-}
-
-async function resolveModule(env, projectId, moduleId) {
-  if (moduleId === undefined || moduleId === null || moduleId === '') return null;
-  const mod = await env.DB.prepare('SELECT * FROM module WHERE id = ? AND project_id = ?').bind(String(moduleId), projectId).first();
-  if (!mod) throw new HttpError(400, 'That module does not exist in this space.');
-  return mod;
-}
-
-async function resolveLabels(env, projectId, labelIds) {
-  if (labelIds === undefined || labelIds === null) return [];
-  if (!Array.isArray(labelIds)) throw new HttpError(400, 'Labels must be a list.');
-  const ids = [...new Set(labelIds.map(String))];
-  if (ids.length > 30) throw new HttpError(400, 'Too many labels on one task.');
-  if (!ids.length) return [];
-  const placeholders = ids.map(() => '?').join(',');
-  const { results } = await env.DB.prepare(`SELECT * FROM label WHERE project_id = ? AND id IN (${placeholders}) ORDER BY sort_order`).bind(projectId, ...ids).all();
-  if (results.length !== ids.length) throw new HttpError(400, 'One or more labels do not exist in this space.');
-  return results;
-}
-
-function historyStatement(env, taskId, actor, at, field, oldValue, newValue) {
-  return env.DB.prepare('INSERT INTO task_history (task_id, at, actor, field, old_value, new_value) VALUES (?, ?, ?, ?, ?, ?)')
-    .bind(taskId, at, actor, field, String(oldValue ?? ''), String(newValue ?? ''));
-}
-
-/* ------------------------------------------------------------------ */
-/* Board reader (scoped to one user)                                  */
-/* ------------------------------------------------------------------ */
-
-async function readBoard(env, userId) {
-  const { results: projects } = await env.DB.prepare(`
-    SELECT id, key, name, notes, icon, color, theme_colors, theme_mode, theme_intensity, theme_grain, sort_order, created_at
-    FROM project WHERE owner_id = ? ORDER BY sort_order, created_at
-  `).bind(userId).all();
-
-  const out = [];
-  for (const p of projects) {
-    const [lanesRes, labelsRes, modulesRes, tasksRes, taskLabelsRes, historyRes] = await env.DB.batch([
-      env.DB.prepare('SELECT id, name, status, sort_order FROM lane WHERE project_id = ? ORDER BY sort_order').bind(p.id),
-      env.DB.prepare('SELECT id, name, color, sort_order FROM label WHERE project_id = ? ORDER BY sort_order').bind(p.id),
-      env.DB.prepare('SELECT id, name, description, sort_order FROM module WHERE project_id = ? ORDER BY sort_order').bind(p.id),
-      env.DB.prepare('SELECT id, lane_id, number, title, notes, priority, due_date, sort_order, created_at, completed_at, archived_at, module_id FROM task WHERE project_id = ? ORDER BY sort_order, number').bind(p.id),
-      env.DB.prepare('SELECT tl.task_id, tl.label_id FROM task_label tl JOIN task t ON t.id = tl.task_id WHERE t.project_id = ?').bind(p.id),
-      env.DB.prepare('SELECT h.seq, h.task_id, h.at, h.actor, h.field, h.old_value, h.new_value FROM task_history h JOIN task t ON t.id = h.task_id WHERE t.project_id = ? ORDER BY h.seq').bind(p.id),
-    ]);
-
-    const lanes = lanesRes.results || [];
-    const labels = labelsRes.results || [];
-    const modules = modulesRes.results || [];
-    const tasks = tasksRes.results || [];
-    const labelById = new Map(labels.map((l) => [l.id, l]));
-    const moduleById = new Map(modules.map((m) => [m.id, m]));
-    const laneById = new Map(lanes.map((l) => [l.id, l]));
-    const labelsByTask = new Map();
-    for (const row of taskLabelsRes.results || []) {
-      if (!labelsByTask.has(row.task_id)) labelsByTask.set(row.task_id, []);
-      labelsByTask.get(row.task_id).push(row.label_id);
-    }
-    const historyByTask = new Map();
-    for (const row of historyRes.results || []) {
-      if (!historyByTask.has(row.task_id)) historyByTask.set(row.task_id, []);
-      historyByTask.get(row.task_id).push({
-        seq: row.seq, at: row.at, field: row.field,
-        oldValue: row.old_value || '', newValue: row.new_value || '', actor: row.actor || '',
-      });
-    }
-
-    out.push({
-      id: p.id,
-      key: p.key,
-      name: p.name,
-      notes: p.notes || '',
-      icon: p.icon || '',
-      color: p.color || 'indigo',
-      themeColors: p.theme_colors || '',
-      themeMode: p.theme_mode || 'auto',
-      themeIntensity: p.theme_intensity,
-      themeGrain: p.theme_grain,
-      createdAt: p.created_at,
-      lanes: lanes.map((l) => ({ id: l.id, name: l.name, status: l.status })),
-      labels: labels.map((l) => ({ id: l.id, name: l.name, color: l.color })),
-      modules: modules.map((m) => ({ id: m.id, name: m.name, description: m.description || '' })),
-      tasks: tasks.map((t) => {
-        const mod = t.module_id ? moduleById.get(t.module_id) : null;
-        const lane = laneById.get(t.lane_id) || null;
-        return {
-          id: t.id,
-          number: t.number,
-          displayId: `${p.key}-${t.number}`,
-          laneId: t.lane_id,
-          status: lane ? lane.status : 'todo',
-          title: t.title,
-          notes: t.notes || '',
-          priority: t.priority || 'none',
-          dueDate: t.due_date || null,
-          createdAt: t.created_at,
-          completedAt: t.completed_at || null,
-          archivedAt: t.archived_at || null,
-          moduleId: t.module_id || null,
-          moduleName: mod ? mod.name : null,
-          labels: (labelsByTask.get(t.id) || []).map((id) => labelById.get(id)).filter(Boolean).map((l) => ({ id: l.id, name: l.name, color: l.color })),
-          history: historyByTask.get(t.id) || [],
-        };
-      }),
-    });
-  }
-  return { generatedAt: Date.now(), projects: out };
-}
-
-/* ------------------------------------------------------------------ */
-/* Auth handlers                                                      */
-/* ------------------------------------------------------------------ */
 
 async function handleSignup(request, env, url) {
   const body = await readJsonBody(request);
@@ -469,7 +401,7 @@ async function handleSignup(request, env, url) {
   const password = typeof body.password === 'string' ? body.password : '';
   if (password.length < 8) throw new HttpError(400, 'Password must be at least 8 characters.');
   if (password.length > 200) throw new HttpError(400, 'Password must be 200 characters or fewer.');
-  const name = cleanName(body.name, { required: false, max: 80, label: 'Name' });
+  const name = cleanAccountName(body.name);
 
   const existing = await env.DB.prepare('SELECT id FROM user WHERE email = ?').bind(email).first();
   if (existing) throw new HttpError(409, 'An account with this email already exists. Try signing in instead.');
@@ -492,15 +424,16 @@ async function handleSignup(request, env, url) {
   const firstUser = claim.meta && Number(claim.meta.changes) === 1;
   const seedPreference = env.SEED_FIRST_USER === 'starter' ? 'starter' : 'kanesy';
 
+  // Create this user's own SQLite-backed Durable Object (fresh SQLite DB per user).
   if (firstUser && seedPreference === 'kanesy' && seedFile && Array.isArray(seedFile.projects) && seedFile.projects.length) {
     try {
-      await importProjects(env, userId, seedFile.projects, { actorFallback: 'OpenBoard import' });
+      await callUserBoard(env, userId, 'seed', { projects: seedFile.projects });
     } catch (err) {
-      console.error('Seed import failed, creating starter workspace instead:', err);
-      await createStarterWorkspace(env, userId);
+      console.error('Kanesy seed failed, using starter workspace:', err);
+      await callUserBoard(env, userId, 'seed', {});
     }
   } else {
-    await createStarterWorkspace(env, userId);
+    await callUserBoard(env, userId, 'seed', {});
   }
 
   const cookie = await startSession(env, userId, request, url);
@@ -540,204 +473,54 @@ async function handleLogout(request, env, url) {
 }
 
 /* ------------------------------------------------------------------ */
-/* Project + task handlers                                            */
+/* Board routes (delegated to the signed-in user's Durable Object)    */
 /* ------------------------------------------------------------------ */
 
 async function handleCreateProject(request, env) {
   const user = requireUser(request);
   const body = await readJsonBody(request);
-  const name = cleanName(body.name, { required: true, max: 80, label: 'Space name' });
-  const color = Object.hasOwn(PROJECT_COLORS, body.color) ? body.color : 'indigo';
-  const project = await createProject(env, user.id, { name, color });
-  return json({ project }, 201);
+  const result = await callUserBoard(env, user.id, 'create-project', body);
+  return json(result, 201);
 }
 
 async function handleCreateLabel(request, env, projectId) {
   const user = requireUser(request);
-  const project = await getOwnedProject(env, user.id, projectId);
   const body = await readJsonBody(request);
-  const name = cleanName(body.name, { required: true, max: 40, label: 'Label name' });
-  const color = Object.hasOwn(LABEL_COLORS, body.color) ? body.color : 'blue';
-  const dup = await env.DB.prepare('SELECT id FROM label WHERE project_id = ? AND lower(name) = lower(?)').bind(project.id, name).first();
-  if (dup) throw new HttpError(409, 'A label with that name already exists in this space.');
-  const label = await createLabel(env, project.id, { name, color });
-  return json({ label }, 201);
+  const result = await callUserBoard(env, user.id, 'create-label', { ...body, projectId });
+  return json(result, 201);
 }
 
 async function handleCreateModule(request, env, projectId) {
   const user = requireUser(request);
-  const project = await getOwnedProject(env, user.id, projectId);
   const body = await readJsonBody(request);
-  const name = cleanName(body.name, { required: true, max: 80, label: 'Module name' });
-  const description = cleanName(body.description, { required: false, max: 500, label: 'Description' });
-  const dup = await env.DB.prepare('SELECT id FROM module WHERE project_id = ? AND lower(name) = lower(?)').bind(project.id, name).first();
-  if (dup) throw new HttpError(409, 'A module with that name already exists in this space.');
-  const mod = await createModule(env, project.id, { name, description });
-  return json({ module: mod }, 201);
+  const result = await callUserBoard(env, user.id, 'create-module', { ...body, projectId });
+  return json(result, 201);
 }
 
 async function handleCreateTask(request, env, projectId) {
   const user = requireUser(request);
-  const project = await getOwnedProject(env, user.id, projectId);
   const body = await readJsonBody(request);
-
-  const title = cleanTitle(body.title);
-  const notes = cleanNotes(body.notes ?? '');
-  const priority = body.priority === undefined || body.priority === null ? 'none' : cleanPriority(body.priority);
-  const lane = await resolveLane(env, project.id, body.laneId, { allowDefault: true });
-  const dueDate = cleanDueDate(body.dueDate ?? null);
-  const moduleRow = await resolveModule(env, project.id, body.moduleId ?? null);
-  const labelRows = await resolveLabels(env, project.id, body.labelIds ?? []);
-
-  const taskId = crypto.randomUUID();
-  const now = Date.now();
-  const actor = actorName(user);
-  const completedAt = lane.status === 'done' ? now : null;
-
-  const statements = [
-    env.DB.prepare(`
-      INSERT INTO task (id, project_id, lane_id, number, title, notes, priority, due_date, sort_order, created_at, completed_at, module_id)
-      SELECT ?, ?, ?, COALESCE(MAX(number), 0) + 1, ?, ?, ?, ?, COALESCE(MAX(sort_order), -1) + 1, ?, ?, ?
-      FROM task WHERE project_id = ?
-    `).bind(taskId, project.id, lane.id, title, notes, priority, dueDate, now, completedAt, moduleRow ? moduleRow.id : null, project.id),
-    ...labelRows.map((label) => env.DB.prepare('INSERT OR IGNORE INTO task_label (task_id, label_id) VALUES (?, ?)').bind(taskId, label.id)),
-    historyStatement(env, taskId, actor, now, 'created', '', lane.name),
-  ];
-  if (notes.trim()) statements.push(historyStatement(env, taskId, actor, now + 1, 'notes', '', shortText(notes)));
-  if (priority !== 'none') statements.push(historyStatement(env, taskId, actor, now + 1, 'priority', 'No priority', PRIORITY_LABELS[priority]));
-  if (moduleRow) statements.push(historyStatement(env, taskId, actor, now + 1, 'module', '', moduleRow.name));
-  if (labelRows.length) statements.push(historyStatement(env, taskId, actor, now + 1, 'labels', '', labelRows.map((l) => l.name).join(', ')));
-
-  await env.DB.batch(statements);
-  const created = await env.DB.prepare('SELECT number FROM task WHERE id = ?').bind(taskId).first();
-  return json({ task: { id: taskId, displayId: `${project.key}-${created ? created.number : '?'}` } }, 201);
+  const result = await callUserBoard(env, user.id, 'create-task', { ...body, projectId, actor: actorName(user) });
+  return json(result, 201);
 }
 
 async function handleUpdateTask(request, env, taskId) {
   const user = requireUser(request);
-  const task = await getOwnedTask(env, user.id, taskId);
-  const project = await getOwnedProject(env, user.id, task.project_id);
   const body = await readJsonBody(request);
-  const now = Date.now();
-  const actor = actorName(user);
-
-  const oldLane = await env.DB.prepare('SELECT * FROM lane WHERE id = ?').bind(task.lane_id).first();
-  const oldModule = task.module_id ? await env.DB.prepare('SELECT * FROM module WHERE id = ?').bind(task.module_id).first() : null;
-  const { results: oldLabels } = await env.DB.prepare(`
-    SELECT l.id, l.name FROM task_label tl JOIN label l ON l.id = tl.label_id WHERE tl.task_id = ? ORDER BY l.sort_order
-  `).bind(task.id).all();
-
-  const updates = {};
-  const history = [];
-
-  if (Object.hasOwn(body, 'title')) {
-    const title = cleanTitle(body.title);
-    if (title !== task.title) {
-      updates.title = title;
-      history.push(['title', shortText(task.title), shortText(title)]);
-    }
-  }
-  if (Object.hasOwn(body, 'notes')) {
-    const notes = cleanNotes(body.notes);
-    if (notes !== (task.notes || '')) {
-      updates.notes = notes;
-      history.push(['notes', shortText(task.notes), shortText(notes)]);
-    }
-  }
-  if (Object.hasOwn(body, 'priority')) {
-    const priority = cleanPriority(body.priority);
-    if (priority !== task.priority) {
-      updates.priority = priority;
-      history.push(['priority', PRIORITY_LABELS[task.priority] || 'No priority', PRIORITY_LABELS[priority]]);
-    }
-  }
-  if (Object.hasOwn(body, 'laneId')) {
-    const lane = await resolveLane(env, project.id, body.laneId);
-    if (lane.id !== task.lane_id) {
-      updates.lane_id = lane.id;
-      if (lane.status === 'done' && !task.completed_at) updates.completed_at = now;
-      if (lane.status !== 'done' && task.completed_at) updates.completed_at = null;
-      history.push(['status', oldLane ? oldLane.name : '', lane.name]);
-    }
-  }
-  if (Object.hasOwn(body, 'moduleId')) {
-    const mod = await resolveModule(env, project.id, body.moduleId);
-    const newId = mod ? mod.id : null;
-    if (newId !== (task.module_id || null)) {
-      updates.module_id = newId;
-      history.push(['module', oldModule ? oldModule.name : '', mod ? mod.name : '']);
-    }
-  }
-  if (Object.hasOwn(body, 'labelIds')) {
-    const labels = await resolveLabels(env, project.id, body.labelIds);
-    const oldKey = oldLabels.map((l) => l.id).sort().join(',');
-    const newKey = labels.map((l) => l.id).sort().join(',');
-    if (oldKey !== newKey) {
-      updates.labelIds = labels.map((l) => l.id);
-      history.push(['labels', oldLabels.map((l) => l.name).join(', '), labels.map((l) => l.name).join(', ')]);
-    }
-  }
-  if (Object.hasOwn(body, 'dueDate')) {
-    const dueDate = cleanDueDate(body.dueDate);
-    if (dueDate !== (task.due_date || null)) {
-      updates.dueDate = dueDate;
-      history.push(['due', task.due_date || '', dueDate || '']);
-    }
-  }
-
-  if (!history.length) return json({ ok: true, changed: false });
-
-  const sets = [];
-  const params = [];
-  if (Object.hasOwn(updates, 'title')) { sets.push('title = ?'); params.push(updates.title); }
-  if (Object.hasOwn(updates, 'notes')) { sets.push('notes = ?'); params.push(updates.notes); }
-  if (Object.hasOwn(updates, 'priority')) { sets.push('priority = ?'); params.push(updates.priority); }
-  if (Object.hasOwn(updates, 'lane_id')) { sets.push('lane_id = ?'); params.push(updates.lane_id); }
-  if (Object.hasOwn(updates, 'module_id')) { sets.push('module_id = ?'); params.push(updates.module_id); }
-  if (Object.hasOwn(updates, 'dueDate')) { sets.push('due_date = ?'); params.push(updates.dueDate ?? null); }
-  if (Object.hasOwn(updates, 'completed_at')) { sets.push('completed_at = ?'); params.push(updates.completed_at ?? null); }
-
-  const statements = [];
-  if (sets.length) {
-    statements.push(env.DB.prepare(`UPDATE task SET ${sets.join(', ')} WHERE id = ?`).bind(...params, task.id));
-  }
-  if (Object.hasOwn(updates, 'labelIds')) {
-    statements.push(env.DB.prepare('DELETE FROM task_label WHERE task_id = ?').bind(task.id));
-    for (const labelId of updates.labelIds) {
-      statements.push(env.DB.prepare('INSERT OR IGNORE INTO task_label (task_id, label_id) VALUES (?, ?)').bind(task.id, labelId));
-    }
-  }
-  history.forEach(([field, oldValue, newValue], i) => {
-    statements.push(historyStatement(env, task.id, actor, now + i, field, oldValue, newValue));
-  });
-
-  await env.DB.batch(statements);
-  return json({ ok: true, changed: true });
+  const result = await callUserBoard(env, user.id, 'update-task', { ...body, taskId, actor: actorName(user) });
+  return json(result, 200);
 }
 
 async function handleArchiveTask(request, env, taskId, archived) {
   const user = requireUser(request);
-  const task = await getOwnedTask(env, user.id, taskId);
-  if (archived && task.archived_at) return json({ ok: true, changed: false });
-  if (!archived && !task.archived_at) return json({ ok: true, changed: false });
-  const lane = await env.DB.prepare('SELECT name FROM lane WHERE id = ?').bind(task.lane_id).first();
-  const now = Date.now();
-  await env.DB.batch([
-    env.DB.prepare('UPDATE task SET archived_at = ? WHERE id = ?').bind(archived ? now : null, task.id),
-    historyStatement(env, task.id, actorName(user), now, archived ? 'archived' : 'restored', '', lane ? lane.name : ''),
-  ]);
-  return json({ ok: true, changed: true });
+  const result = await callUserBoard(env, user.id, 'archive-task', { taskId, archived, actor: actorName(user) });
+  return json(result, 200);
 }
 
 async function handleDeleteTask(request, env, taskId) {
   const user = requireUser(request);
-  const task = await getOwnedTask(env, user.id, taskId);
-  await env.DB.batch([
-    env.DB.prepare('DELETE FROM task_history WHERE task_id = ?').bind(task.id),
-    env.DB.prepare('DELETE FROM task_label WHERE task_id = ?').bind(task.id),
-    env.DB.prepare('DELETE FROM task WHERE id = ?').bind(task.id),
-  ]);
-  return json({ ok: true });
+  const result = await callUserBoard(env, user.id, 'delete-task', { taskId });
+  return json(result, 200);
 }
 
 /* ------------------------------------------------------------------ */
@@ -763,7 +546,8 @@ async function handleApi(request, env, url) {
 
   if (pathname === '/api/board' && method === 'GET') {
     const user = requireUser(request);
-    return json(await readBoard(env, user.id));
+    const board = await callUserBoard(env, user.id, 'read');
+    return json({ generatedAt: board.generatedAt, projects: board.projects || [] });
   }
   if (pathname === '/api/projects' && method === 'POST') return handleCreateProject(request, env);
 

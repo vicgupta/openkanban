@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Import OpenBoard projects (from a seed JSON) into an existing account in the hosted app.
+// Import OpenBoard projects (from a seed JSON) into an existing account's own SQLite file.
 // Usage:
 //   npm run export-seed                       # refresh seed/kanesy.json from local OpenBoard
 //   npm run import-openboard -- --email you@example.com [--project KAN] [--replace] [--seed seed/kanesy.json]
@@ -7,7 +7,8 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { openDatabase, importProjects, normalizeKey } from '../db.mjs';
+import { openAuthDatabase, adaptSqlite, openUserDatabase } from '../db.mjs';
+import { importProjects, normalizeKey } from '../board.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -22,6 +23,7 @@ const email = String(arg('email', '') || '').trim().toLowerCase();
 const projectFilter = arg('project', null);
 const seedPath = path.resolve(ROOT, arg('seed', 'seed/kanesy.json'));
 const dbPath = process.env.DATABASE_PATH || path.join(ROOT, 'data', 'app.sqlite');
+const usersDir = process.env.USERS_DIR || path.join(path.dirname(dbPath), 'users');
 const replace = hasFlag('replace');
 
 if (!email) {
@@ -29,14 +31,15 @@ if (!email) {
   process.exit(1);
 }
 
-const db = openDatabase(dbPath);
-const user = db.prepare('SELECT id, email FROM user WHERE email = ?').get(email);
+const authDb = openAuthDatabase(dbPath);
+const auth = adaptSqlite(authDb);
+const user = auth.get('SELECT id, email FROM user WHERE email = ?', [email]);
 if (!user) {
-  const emails = db.prepare('SELECT email FROM user ORDER BY created_at').all().map((u) => u.email);
+  const emails = auth.all('SELECT email FROM user ORDER BY created_at', []).map((u) => u.email);
   console.error(`No account found for ${email}.`);
   if (emails.length) console.error(`Existing accounts: ${emails.join(', ')}`);
   else console.error('Create the account in the web app first, then run this import.');
-  db.close();
+  authDb.close();
   process.exit(1);
 }
 
@@ -46,7 +49,7 @@ try {
 } catch (err) {
   console.error(`Could not read seed file ${seedPath}: ${err.message}`);
   console.error('Run "npm run export-seed" first to create it from your local OpenBoard database.');
-  db.close();
+  authDb.close();
   process.exit(1);
 }
 
@@ -57,14 +60,20 @@ if (projectFilter) {
 }
 if (!projects.length) {
   console.error('No matching projects in the seed file.');
-  db.close();
+  authDb.close();
   process.exit(1);
 }
 
-const summary = importProjects(db, user.id, projects, { replace, actorFallback: 'OpenBoard import' });
-db.close();
+const { db: userDb, adapter, file } = openUserDatabase(usersDir, user.id);
+let summary;
+try {
+  summary = importProjects(adapter, projects, { replace, actorFallback: 'OpenBoard import' });
+} finally {
+  userDb.close();
+  authDb.close();
+}
 
-console.log(`Imported into ${user.email}${replace ? ' (replacing matching keys)' : ''}:`);
+console.log(`Imported into ${user.email} (${path.relative(ROOT, file)})${replace ? ' — replacing matching keys' : ''}:`);
 for (const p of summary) {
   console.log(`  ${p.key}  ${p.name}  — ${p.tasks} task(s)`);
 }

@@ -1,32 +1,57 @@
-# OpenBoard Web
+# OpenKanban
 
-A hosted, multi-user project board with email/password accounts, per-account spaces, and a tight, responsive UI built with **Tailwind CSS v4**. Runtime is dependency-free: Node's built-in `http`, `node:sqlite`, and `crypto` (Node 22.5+).
+A hosted, multi-user project board with email/password accounts, per-account spaces, and a tight, responsive UI built with **Tailwind CSS v4**. Runtime dependencies are zero: Node's built-in `http`, `node:sqlite`, and `crypto` locally, and Workers + D1 + SQLite-backed Durable Objects on Cloudflare.
 
-## What changed in v2
+**Live:** <https://openkanban.vicgupta.workers.dev>
 
-- **Email/password accounts** — sign up, sign in, sign out, 30-day sessions, scrypt password hashing, rate-limited login, CSRF origin checks, security headers.
-- **Many users, isolated data** — every account owns its own spaces (projects), lanes, tasks, labels, modules, and history.
-- **Editable board** — create, edit, drag between lanes, archive/restore, delete, new tasks, new spaces, new labels, new modules.
+## Per-user SQLite
+
+Every account's board data lives in its **own SQLite database** — never in shared tables with other users.
+
+| Runtime | Accounts, sessions, rate limits | Each user's boards |
+|---|---|---|
+| **Node / Docker** | `data/app.sqlite` (central auth DB) | `data/users/<userId>.sqlite` — one SQLite file per user |
+| **Cloudflare Workers** | D1 database `openkanban-db` (auth only) | One SQLite-backed **Durable Object** per user (`UserBoard`, binding `USER_BOARD`), with its own embedded SQLite storage |
+
+- The shared board engine is `board.mjs`; both Node and the Durable Object run it through a tiny synchronous adapter.
+- On Node, `openUserDatabase()` opens `data/users/<user-uuid>.sqlite` (plus the usual `-wal`/`-shm` sidecars) only for the signed-in user's requests, creates the board schema on first use, and closes it after. User IDs come from the server-side session, never from request input.
+- On Cloudflare, the Worker looks up the user's Durable Object with `env.USER_BOARD.get(env.USER_BOARD.idFromName(userId))`; that object's SQLite database holds only that user's projects, lanes, labels, modules, tasks, and history.
+- The central databases hold only login/session/rate-limit records (and the one-time first-account claim flag).
+
+## Features
+
+- **Email/password accounts** — sign up, sign in, sign out, 30-day sessions, rate-limited login, CSRF origin checks, security headers. Passwords use `scrypt` on Node and PBKDF2-SHA256 (100,000 iterations) on Workers.
+- **Editable board** — create spaces/tasks/labels/modules; edit title, Markdown notes, lane, priority, module, due date, labels; drag cards between lanes on desktop; archive/restore; delete with confirmation; History on every task.
+- **Views** — Board, List, Modules, Labels; search (`⌘K`) and label/module/archived filters.
 - **Tailwind CSS v4** — compiled ahead of time into `public/styles.css`; no CDN and no runtime CSS framework.
-- **Tighter desktop UI** — 224 px sidebar, 48 px top bar, 40 px filter bar, full-height lanes with internal scroll; cards are denser so far more fits on one screen.
-- **Responsive everywhere** — drawer navigation on mobile, swipeable snap lanes, stacked cards on small screens instead of a horizontal table, full-width task panel on phones, split auth layout on desktop.
-- **Your Kanesy board is preserved** — see [Importing your OpenBoard data](#importing-your-openboard-data).
+- **Tight desktop UI** — 224 px sidebar, 48 px top bar, 40 px filter bar, full-height lanes with internal scroll.
+- **Responsive** — mobile drawer navigation, snap-scrolling lanes, stacked card list on phones, full-width task panel, split auth layout on desktop.
+- **Kanesy seed** — the first account on a fresh deployment receives your Kanesy board (from `seed/kanesy.json`); later accounts get a starter "My Board" space.
 
 ## Run locally
 
 ```bash
-npm install          # only needed for Tailwind dev tooling; the server itself has zero dependencies
-npm run build:css    # regenerate public/styles.css after editing src/app.css or markup
+npm install          # only Tailwind dev tooling; the server itself has zero dependencies
+npm run build:css    # rebuild public/styles.css after editing src/app.css or markup
 npm start            # or: node server.mjs
 ```
 
-Open <http://127.0.0.1:4173> and create the first account.
+Open <http://127.0.0.1:4173> and create the first account. It receives the Kanesy seed; every account gets its own file at `data/users/<userId>.sqlite`.
 
-- The **first account** receives your **Kanesy** space (exported from OpenBoard into `seed/kanesy.json`).
-- Later accounts receive a starter **My Board** space with a few onboarding tasks.
-- Set `SEED_FIRST_USER=starter` to give the first account the starter board too, or delete `seed/kanesy.json`.
+Environment variables:
 
-Data is stored in `data/app.sqlite` (override with `DATABASE_PATH`).
+| Variable | Default | Purpose |
+|---|---|---|
+| `PORT` | `4173` | Port to listen on |
+| `HOST` | `127.0.0.1` | Bind address. Use `0.0.0.0` in containers / platforms |
+| `DATABASE_PATH` | `./data/app.sqlite` | Central auth database |
+| `USERS_DIR` | `<dir of DATABASE_PATH>/users` | Directory holding per-user SQLite files |
+| `TRUST_PROXY` | unset | Set `1` behind a reverse proxy so client IPs and HTTPS come from `X-Forwarded-*` |
+| `COOKIE_SECURE` | unset | Force `Secure` on the session cookie (automatic on HTTPS with `TRUST_PROXY=1`) |
+| `ALLOWED_ORIGINS` | unset | Comma-separated extra origins allowed for write requests |
+| `SEED_FIRST_USER` | `kanesy` | `kanesy` or `starter` — what the first registered account receives |
+
+`DATABASE_PATH=data/app.sqlite` and `USERS_DIR=data/users`. To move an account between servers, copy its `data/users/<uuid>.sqlite` (after stopping writes or using `sqlite3 file ".backup copy.sqlite"`).
 
 ## Importing your OpenBoard data
 
@@ -38,59 +63,43 @@ npm run import-openboard -- --email you@example.com --project KAN --replace
 ```
 
 - `npm run export-seed` reads `~/Library/Application Support/OpenBoard/OpenBoard.sqlite` by default (`--db PATH` for another file).
-- `--replace` overwrites the account's existing space with the same key; leave it off to import alongside as a new key.
-- If the account was created in the app first, the import shows up on the next refresh.
+- `npm run import-openboard` opens that account's own `data/users/<uuid>.sqlite` and imports there. `--replace` overwrites a space with the same key; leave it off to import alongside as a new key.
 
-## Hosting for many users
+## Cloudflare Workers + D1
 
-Two deployment targets ship in this repo:
+Live at **<https://openkanban.vicgupta.workers.dev>** (Worker `openkanban` on the `vicgupta` workers.dev subdomain).
 
-1. **Cloudflare Workers + D1** (live at <https://openkanban.vicgupta.workers.dev>) — serverless, no server to manage.
-2. **Docker / Node** — one Node process + one persistent SQLite file on any VPS or container platform.
-
-### Cloudflare Workers + D1
-
-The Worker version lives in `worker/index.mjs` (API, auth, routing) and `worker/db.mjs` (D1 schema, starter workspace, seed import). It serves the same `public/` frontend from Workers Static Assets and stores all data in the `openkanban-db` D1 database.
+- `worker/index.mjs` — account/session API, routing, the `UserBoard` Durable Object, and the per-user RPC dispatcher.
+- `worker/db.mjs` — central D1 schema (accounts, sessions, rate limits, meta).
+- `board.mjs` — shared board engine used inside each Durable Object.
+- `wrangler.toml` — Worker, `DB` D1 binding, `ASSETS` static assets, `USER_BOARD` Durable Object binding, and the `v1` migration with `new_sqlite_classes = ["UserBoard"]`.
+- `migrations/0001_init.sql` — original auth + board schema for D1 (historical).
+- `migrations/0002_user_boards_durable_object.sql` — drops board tables from D1 now that each user's data lives in their own Durable Object.
 
 ```bash
 npx wrangler login
 npx wrangler d1 execute openkanban-db --remote --file=migrations/0001_init.sql
+npx wrangler d1 execute openkanban-db --remote --file=migrations/0002_user_boards_durable_object.sql
 npx wrangler deploy
 ```
 
-- `wrangler.toml` binds the Worker name `openkanban`, the `openkanban-db` D1 database as `DB`, the `public/` assets as `ASSETS`, and sets `SEED_FIRST_USER = "kanesy"`.
-- The URL is `https://<worker-name>.<your-workers-dev-subdomain>.workers.dev` — here, `openkanban` + `vicgupta` → **https://openkanban.vicgupta.workers.dev**.
-- The first account to sign up receives the Kanesy seed (claimed atomically via the `meta` table); later accounts get the starter board. To create a fresh D1 database instead, run `npx wrangler d1 create openkanban-db` and paste the new `database_id` into `wrangler.toml`.
-- Workers has no Node `scrypt`, so the Worker uses **PBKDF2-SHA256 (100,000 iterations, per-user salt)** via Web Crypto. Login/signup rate limits are stored in D1 so they work across isolates.
-- `wrangler d1 execute openkanban-db --remote --command "DELETE FROM ..."` can reset the cloud database; list tables in dependency order when wiping.
+- On a fresh Cloudflare account run only `0001` (it already creates auth + board tables) and then `0002`; on the existing `openkanban-db` only `0002` is needed.
+- `SEED_FIRST_USER = "kanesy"` is set in `wrangler.toml`. The first account to sign up claims the seed via the `meta` table and gets Kanesy; later accounts get the starter workspace. To reset the live database, delete rows from `user`, `session`, `rate_limit`, and `meta` in D1 (`wrangler d1 execute openkanban-db --remote --command "DELETE FROM ..."`); existing Durable Objects for deleted users become orphaned and unreachable.
+- Workers has no Node `scrypt`, so the Worker uses PBKDF2-SHA256 (100,000 iterations, random per-user salt) via Web Crypto. Rate limits are stored in D1 so they work across isolates.
 
-### Docker
+## Docker / VPS
 
 ```bash
-docker build -t openboard-web .
-docker run -d --name openboard-web \
+docker build -t openkanban .
+docker run -d --name openkanban \
   -p 8080:8080 \
-  -v openboard-data:/data \
+  -v openkanban-data:/data \
   -e TRUST_PROXY=1 \
   -e COOKIE_SECURE=1 \
-  openboard-web
+  openkanban
 ```
 
-Put it behind HTTPS (Caddy, nginx, Cloudflare, or your platform's proxy). The database lives in `/data/app.sqlite`; mount a persistent volume there. Run **one replica** — SQLite and the in-memory rate limiter assume a single instance.
-
-### Environment variables
-
-| Variable | Default | Purpose |
-|---|---|---|
-| `PORT` | `4173` | Port to listen on |
-| `HOST` | `127.0.0.1` | Bind address. Use `0.0.0.0` in containers / platforms |
-| `DATABASE_PATH` | `./data/app.sqlite` | SQLite file path |
-| `TRUST_PROXY` | unset | Set `1` behind a reverse proxy so client IPs and HTTPS are read from `X-Forwarded-*` |
-| `COOKIE_SECURE` | unset | Force `Secure` on the session cookie (also becomes secure automatically on HTTPS with `TRUST_PROXY=1`) |
-| `ALLOWED_ORIGINS` | unset | Comma-separated extra origins allowed for write requests |
-| `SEED_FIRST_USER` | `kanesy` | `kanesy` or `starter` — what the first registered account receives |
-
-### Example: Caddy on a VPS
+Put it behind HTTPS (Caddy, nginx, or your platform proxy). `/data` holds `app.sqlite` and the `users/` directory of per-user SQLite files, so mount a persistent volume. Run one replica. Example Caddyfile:
 
 ```
 board.example.com {
@@ -98,42 +107,38 @@ board.example.com {
 }
 ```
 
-Run the app with `HOST=0.0.0.0 PORT=8080 TRUST_PROXY=1 DATABASE_PATH=/var/lib/openboard-web/app.sqlite node server.mjs` under systemd/pm2, back up the `/var/lib/openboard-web` directory (or use `sqlite3 app.sqlite ".backup backup.sqlite"`).
+For consistent backups: `sqlite3 data/app.sqlite ".backup backup-app.sqlite"` and the same for each file in `data/users/`.
 
-### Backups
+## Security
 
-SQLite runs in WAL mode. For a consistent online backup use `sqlite3 data/app.sqlite ".backup 'backup.sqlite'"` (or copy the file while the app is stopped).
+- Passwords are hashed with `scrypt` (N=16384, r=8, p=1) on Node and PBKDF2-SHA256 (100,000 iterations) on Workers, always with a per-user random salt. Plaintext passwords are never stored or logged.
+- Sessions are random 256-bit tokens; only their SHA-256 hash is stored. The raw token lives in an `HttpOnly; SameSite=Lax` cookie (with `Secure` on HTTPS).
+- Signup/login are rate-limited per IP (and per email+IP for login).
+- Board requests only ever open the signed-in user's own SQLite database / Durable Object; another account's IDs simply return `404`.
+- State-changing API calls check the `Origin` header when a browser sends one and require JSON bodies.
+- Security headers on every response: strict CSP (`script-src 'self'`), `X-Content-Type-Options`, `X-Frame-Options: DENY`, `Referrer-Policy`, `Permissions-Policy`, HSTS.
+- Request bodies are capped at 128 KB; titles, notes, labels, and dates are validated and length-limited; note Markdown is HTML-escaped before formatting.
 
-## Accounts and security
-
-- Passwords are hashed with `scrypt` (N=16384, r=8, p=1) and a per-user random salt on Node, and PBKDF2-SHA256 (100,000 iterations, per-user random salt) via Web Crypto on Cloudflare Workers. Plaintext passwords are never stored or logged.
-- Sessions are random 256-bit tokens. Only their SHA-256 hash is stored in SQLite; the raw token lives in an `HttpOnly; SameSite=Lax` cookie (with `Secure` on HTTPS).
-- Signup and login are rate-limited per IP (and per email+IP for login).
-- Every task/project query is scoped to the signed-in account; other accounts get `404`.
-- State-changing API calls check the `Origin` header when the browser sends one, and the API requires JSON bodies.
-- Security headers: strict CSP (`script-src 'self'`), `X-Content-Type-Options`, `X-Frame-Options: DENY`, `Referrer-Policy`, `Permissions-Policy`, HSTS on HTTPS.
-- Request bodies are capped at 128 KB; titles, notes, labels, and dates are validated and length-limited.
-- All user content is HTML-escaped; notes Markdown is escaped before formatting.
-
-Not included yet (would need external services): email verification, password reset emails, OAuth/SSO, two-factor auth, real-time websockets (the board polls every 5 seconds and on mutations), and horizontal scaling.
+Not included yet: email verification, password reset emails, OAuth/SSO, 2FA, real-time websockets (the board polls every 5 seconds and refreshes after mutations).
 
 ## Project layout
 
 ```
-server.mjs                     Node HTTP server, auth, API, static + security headers
-db.mjs                         Node SQLite schema, starter workspace, seed import
-worker/index.mjs               Cloudflare Worker entry (API, auth, routing, asset fallback)
-worker/db.mjs                  D1 schema + workspace helpers for the Worker
-migrations/0001_init.sql       D1 schema migration
-wrangler.toml                  Cloudflare Worker + D1 + assets configuration
+server.mjs                     Node server: auth, API, static files, security headers
+db.mjs                         Node auth DB + per-user SQLite file opener + adapter
+board.mjs                      Shared board engine (schema, tasks, projects, import, starter)
+worker/index.mjs               Cloudflare Worker: auth, routing, UserBoard Durable Object
+worker/db.mjs                  Central D1 schema for accounts/sessions/rate limits/meta
+migrations/                    D1 migrations (0001 initial, 0002 drop board tables)
+wrangler.toml                  Cloudflare Worker + D1 + Durable Object + assets config
 src/app.css                    Tailwind v4 source (tokens + component classes)
 public/index.html              App shell + SVG icon sprite
 public/app.js                  Client app (auth, views, panel, modals, DnD, polling)
 public/styles.css              Compiled Tailwind CSS (npm run build:css)
 public/favicon.svg             Icon
-seed/kanesy.json               Your OpenBoard board snapshot for first-account seeding
+seed/kanesy.json               OpenBoard board snapshot for first-account seeding
 scripts/export-openboard-seed.mjs   Export local OpenBoard DB → seed JSON
-scripts/import-openboard.mjs        Import seed JSON into an existing account
+scripts/import-openboard.mjs        Import seed JSON into an account's own SQLite file
 Dockerfile / .dockerignore     Production image
 ```
 
@@ -147,7 +152,7 @@ Public:
 - `POST /api/auth/logout`
 - `GET /api/auth/me` → `{ user }` or `{ user: null }`
 
-Authenticated (session cookie):
+Authenticated (session cookie, scoped to the signed-in user's own SQLite database):
 
 - `GET /api/board` — spaces with lanes, labels, modules, tasks (including archived), and history
 - `POST /api/projects` `{ name, color? }`

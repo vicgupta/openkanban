@@ -1,4 +1,4 @@
-/* OpenBoard Web — client (Tailwind CSS, vanilla ES modules) */
+/* OpenKanban — client (Tailwind CSS, vanilla ES modules) */
 
 const $ = (sel, root = document) => root.querySelector(sel);
 
@@ -422,7 +422,7 @@ function renderAuth() {
       <section class="sidebar-bg grain relative hidden overflow-hidden p-10 text-white lg:flex lg:flex-col xl:p-14">
         <div class="relative z-10 flex items-center gap-3">
           <span class="grid h-9 w-9 place-items-center rounded-xl bg-gradient-to-br from-accent to-accent-ink text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.35),0_8px_18px_-8px_rgba(0,0,0,0.6)]">${icon('logo', 'h-5 w-5')}</span>
-          <span class="flex flex-col leading-tight"><span class="text-base font-bold tracking-[-0.015em]">OpenBoard</span><span class="text-[11px] text-sidebar-muted">Web board</span></span>
+          <span class="flex flex-col leading-tight"><span class="text-base font-bold tracking-[-0.015em]">OpenKanban</span><span class="text-[11px] text-sidebar-muted">Project board</span></span>
         </div>
 
         <div class="relative z-10 my-auto max-w-[440px] py-10">
@@ -457,14 +457,14 @@ function renderAuth() {
           </ul>
         </div>
 
-        <p class="relative z-10 text-[11px] text-white/40">OpenBoard Web &middot; Private boards, one account each</p>
+        <p class="relative z-10 text-[11px] text-white/40">OpenKanban &middot; Private boards, one account each</p>
       </section>
 
       <section class="flex items-center justify-center px-5 py-10 sm:px-8">
         <div class="w-full max-w-[352px]">
           <div class="mb-8 flex items-center gap-2.5 lg:hidden">
             <span class="grid h-9 w-9 place-items-center rounded-xl bg-gradient-to-br from-accent to-accent-ink text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.35)]">${icon('logo', 'h-5 w-5')}</span>
-            <span class="text-base font-bold tracking-[-0.015em] text-ink">OpenBoard Web</span>
+            <span class="text-base font-bold tracking-[-0.015em] text-ink">OpenKanban</span>
           </div>
 
           <h2 id="auth-title" class="font-display text-[26px] font-bold tracking-[-0.025em] text-ink">${signup ? 'Create your account' : 'Welcome back'}</h2>
@@ -499,7 +499,7 @@ function renderAuth() {
             <button id="auth-submit" type="submit" class="btn btn-primary h-10 w-full">${signup ? 'Create account' : 'Sign in'}${icon('arrow-right')}</button>
           </form>
 
-          <p class="mt-5 text-center text-xs text-muted">${signup ? 'Already have an account?' : 'New to OpenBoard Web?'} <button id="auth-switch" type="button" class="font-semibold text-accent-ink hover:underline">${signup ? 'Sign in' : 'Create an account'}</button></p>
+          <p class="mt-5 text-center text-xs text-muted">${signup ? 'Already have an account?' : 'New to OpenKanban?'} <button id="auth-switch" type="button" class="font-semibold text-accent-ink hover:underline">${signup ? 'Sign in' : 'Create an account'}</button></p>
           <p class="mt-8 text-center text-[11px] leading-relaxed text-muted/80">Your boards are private to your account.</p>
         </div>
       </section>
@@ -744,11 +744,11 @@ function renderHeader() {
       <span class="font-semibold text-ink">${esc(viewName)}</span>
       ${task ? `<span class="hidden text-line-strong sm:inline" aria-hidden="true">/</span><span class="task-id hidden text-ink sm:inline">${esc(task.displayId)}</span>` : ''}`;
   } else {
-    crumbs.innerHTML = `<span class="font-semibold text-ink">OpenBoard Web</span>`;
+    crumbs.innerHTML = `<span class="font-semibold text-ink">OpenKanban</span>`;
   }
 
-  $('#page-title').textContent = project ? `${viewName} — ${project.name}` : 'OpenBoard Web';
-  document.title = project ? `${viewName} · ${project.name} — OpenBoard Web` : 'OpenBoard Web';
+  $('#page-title').textContent = project ? `${viewName} — ${project.name}` : 'OpenKanban';
+  document.title = project ? `${viewName} · ${project.name} — OpenKanban` : 'OpenKanban';
   newTaskBtn.disabled = !project || state.panelMode === 'edit' || state.panelMode === 'create';
 }
 
@@ -2241,7 +2241,7 @@ document.addEventListener('visibilitychange', () => {
   }
 
   authRoot.classList.remove('hidden');
-  authRoot.innerHTML = `<div class="flex h-full items-center justify-center"><div class="flex items-center gap-3 text-muted"><span class="grid h-9 w-9 animate-pulse place-items-center rounded-xl bg-gradient-to-br from-accent to-accent-ink text-white">${icon('logo', 'h-5 w-5')}</span><span class="text-xs font-medium">Loading OpenBoard Web…</span></div></div>`;
+  authRoot.innerHTML = `<div class="flex h-full items-center justify-center"><div class="flex items-center gap-3 text-muted"><span class="grid h-9 w-9 animate-pulse place-items-center rounded-xl bg-gradient-to-br from-accent to-accent-ink text-white">${icon('logo', 'h-5 w-5')}</span><span class="text-xs font-medium">Loading OpenKanban…</span></div></div>`;
 
   (async () => {
     try {
