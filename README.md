@@ -26,7 +26,7 @@ Every account's board data lives in its **own SQLite database** — never in sha
 - **Tailwind CSS v4** — compiled ahead of time into `public/styles.css`; no CDN and no runtime CSS framework.
 - **Tight desktop UI** — 224 px sidebar, 48 px top bar, 40 px filter bar, full-height lanes with internal scroll.
 - **Responsive** — mobile drawer navigation, snap-scrolling lanes, stacked card list on phones, full-width task panel, split auth layout on desktop.
-- **Light & dark theme** — switch with the sun/moon icon beside **Sign out** (and on the auth screen). Follows your OS preference until you choose; your choice is saved in `localStorage` and applied before first paint by `public/theme.js`.
+- **Light & dark theme** — dark mode uses the **Night Owl** palette (navy `#011627`, `#d6deeb` text, with blue `#82aaff`, cyan `#7fdbca`, purple `#c792ea`, green `#addb67`, orange `#f78c6c`, yellow `#ecc48d`, and red `#ef5350` accents; spaces and labels map to their nearest Night Owl color). Switch with the sun/moon icon beside **Sign out** (and on the auth screen). Follows your OS preference until you choose; your choice is saved in `localStorage` and applied before first paint by `public/theme.js`.
 - **Kanesy seed** — the first account on a fresh deployment receives your Kanesy board (from `seed/kanesy.json`); later accounts get a starter "My Board" space.
 
 ## Run locally

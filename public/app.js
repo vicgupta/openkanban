@@ -14,6 +14,20 @@ const COLOR_NAMES = {
   red: '#dc2626', rose: '#e11d48', pink: '#db2777', purple: '#7c3aed', violet: '#7c3aed',
   slate: '#64748b', gray: '#64748b', grey: '#64748b', brown: '#92400e',
 };
+// Night Owl palette (Sarah Drasner) — accents and label colors for dark mode.
+const NIGHT_OWL_ACCENTS = {
+  indigo: '#82aaff', blue: '#82aaff', sky: '#82aaff', cyan: '#7fdbca', teal: '#7fdbca',
+  green: '#addb67', lime: '#addb67', orange: '#f78c6c', amber: '#ecc48d', yellow: '#ecc48d',
+  rose: '#ff5874', pink: '#ff5874', red: '#ef5350', purple: '#c792ea', violet: '#c792ea',
+  slate: '#8aa3c0', gray: '#8aa3c0', grey: '#8aa3c0', brown: '#ecc48d',
+};
+const NIGHT_OWL_DAY_HEX = {
+  '#3e63dd': '#82aaff', '#2563eb': '#82aaff', '#0284c7': '#82aaff', '#0891b2': '#7fdbca',
+  '#0d9488': '#7fdbca', '#16a34a': '#addb67', '#65a30d': '#addb67', '#ea580c': '#f78c6c',
+  '#d97706': '#ecc48d', '#ca8a04': '#ecc48d', '#dc2626': '#ef5350', '#e11d48': '#ff5874',
+  '#db2777': '#ff5874', '#7c3aed': '#c792ea', '#64748b': '#8aa3c0', '#92400e': '#ecc48d',
+};
+
 const PROJECT_SWATCHES = [
   ['indigo', '#3e63dd'], ['blue', '#2563eb'], ['teal', '#0d9488'], ['green', '#16a34a'], ['orange', '#ea580c'],
   ['rose', '#e11d48'], ['purple', '#7c3aed'], ['amber', '#d97706'], ['cyan', '#0891b2'], ['slate', '#64748b'],
@@ -111,13 +125,25 @@ function colorHex(color, fallback = '#64748b') {
 }
 
 function labelColor(label) {
+  const raw = String((label && label.color) || '').trim().toLowerCase();
+  if (isDarkTheme()) {
+    if (NIGHT_OWL_ACCENTS[raw]) return NIGHT_OWL_ACCENTS[raw];
+    if (NIGHT_OWL_DAY_HEX[raw]) return NIGHT_OWL_DAY_HEX[raw];
+    return /^#[0-9a-f]{6}$/.test(raw) ? raw : '#82aaff';
+  }
   return colorHex(label && label.color, '#2563eb');
 }
 
 function projectAccent(project) {
   const hexes = String(project.themeColors || '').match(/#[0-9a-fA-F]{6}\b/g);
-  if (hexes && hexes.length) return hexes[0];
-  if (/^#[0-9a-fA-F]{6}$/.test(project.color || '')) return project.color;
+  const hex = hexes && hexes.length ? hexes[0] : (/^#[0-9a-fA-F]{6}$/.test(project.color || '') ? project.color : null);
+  if (isDarkTheme()) {
+    const name = String(project.color || '').toLowerCase();
+    if (NIGHT_OWL_ACCENTS[name]) return NIGHT_OWL_ACCENTS[name];
+    if (hex && NIGHT_OWL_DAY_HEX[hex.toLowerCase()]) return NIGHT_OWL_DAY_HEX[hex.toLowerCase()];
+    return '#82aaff';
+  }
+  if (hex) return hex;
   return colorHex(project.color, '#3e63dd');
 }
 
@@ -127,11 +153,27 @@ function isDarkTheme() {
 
 function applyAccent() {
   const project = getProject();
-  const accent = project ? projectAccent(project) : '#3e63dd';
   const dark = isDarkTheme();
+  const accent = project ? projectAccent(project) : (dark ? '#82aaff' : '#3e63dd');
   rootEl.style.setProperty('--color-accent', accent);
-  rootEl.style.setProperty('--color-accent-ink', dark ? mixHex(accent, '#ffffff', 0.42) : mixHex(accent, '#0b1130', 0.7));
-  rootEl.style.setProperty('--color-accent-soft', dark ? mixHex(accent, '#111729', 0.22) : mixHex(accent, '#ffffff', 0.12));
+  if (dark) {
+    rootEl.style.setProperty('--color-accent-ink', accent);
+    rootEl.style.setProperty('--color-accent-soft', mixHex(accent, '#011627', 0.2));
+  } else {
+    rootEl.style.setProperty('--color-accent-ink', mixHex(accent, '#0b1130', 0.7));
+    rootEl.style.setProperty('--color-accent-soft', mixHex(accent, '#ffffff', 0.12));
+  }
+}
+
+// Inline colors (label chips, project tiles) are theme-dependent; refresh them in place
+// so switching themes never re-renders forms or drops unsaved input.
+function refreshDynamicColors() {
+  document.querySelectorAll('[data-label-color]').forEach((el) => {
+    el.style.setProperty('--lab', labelColor({ color: el.dataset.labelColor }));
+  });
+  document.querySelectorAll('[data-project-color]').forEach((el) => {
+    el.style.setProperty('--pc', projectAccent({ color: el.dataset.projectColor, themeColors: el.dataset.projectTheme || '' }));
+  });
 }
 
 function themeToggleAttrs() {
@@ -163,6 +205,7 @@ function toggleTheme() {
     /* storage may be unavailable */
   }
   applyAccent();
+  refreshDynamicColors();
   updateThemeToggles();
 }
 
@@ -402,7 +445,7 @@ function prioHtml(priority) {
 }
 
 function labelChipHtml(label) {
-  return `<span class="chip chip-label" style="--lab:${labelColor(label)}">${esc(label.name)}</span>`;
+  return `<span class="chip chip-label" data-label-color="${esc(label.color)}" style="--lab:${labelColor(label)}">${esc(label.name)}</span>`;
 }
 
 function moduleChipHtml(name) {
@@ -725,7 +768,7 @@ function renderSidebar() {
       const active = p.id === state.projectId;
       const tile = p.icon === 'folder' ? icon('folder', 'h-4 w-4') : esc((Array.from(String(p.name || '?'))[0] || '?').toUpperCase());
       const count = activeTasks(p).length;
-      return `<button type="button" class="project-btn${active ? ' is-active' : ''}" data-action="project" data-project-id="${esc(p.id)}" aria-pressed="${active}" style="--pc:${projectAccent(p)}" title="${esc(p.name)}">
+      return `<button type="button" class="project-btn${active ? ' is-active' : ''}" data-action="project" data-project-id="${esc(p.id)}" aria-pressed="${active}" data-project-color="${esc(p.color)}" data-project-theme="${esc(p.themeColors || '')}" style="--pc:${projectAccent(p)}" title="${esc(p.name)}">
         <span class="project-tile">${tile}</span>
         <span class="min-w-0 flex-1">
           <span class="block truncate text-[13px] font-semibold leading-tight">${esc(p.name)}</span>
@@ -824,7 +867,7 @@ function renderToolbar() {
     const count = scope.filter((t) => t.labels.some((l) => l.id === label.id)).length;
     const pressed = state.labels.has(label.id);
     parts.push(`<button type="button" class="filter-chip" data-action="toggle-label" data-label-id="${esc(label.id)}" aria-pressed="${pressed}">
-      <span class="h-1.5 w-1.5 rounded-full" style="background:${labelColor(label)}" aria-hidden="true"></span>${esc(label.name)}<span class="chip-count">${count}</span>
+      <span class="h-1.5 w-1.5 rounded-full bg-[var(--lab)]" data-label-color="${esc(label.color)}" style="--lab:${labelColor(label)}" aria-hidden="true"></span>${esc(label.name)}<span class="chip-count">${count}</span>
     </button>`);
   }
 
@@ -1033,7 +1076,7 @@ function labelsHtml(project) {
           <span class="min-w-0 flex-1 text-xs font-medium leading-snug text-ink-2 transition group-hover:text-accent-ink">${esc(t.title)}</span>
         </button>`).join('')
       : `<p class="py-3 text-xs text-muted">${searching ? 'No tasks with this label match your search.' : 'No tasks carry this label yet.'}</p>`;
-    return `<section class="rounded-xl border border-line bg-surface p-3.5 shadow-card" style="--lab:${labelColor(label)}" aria-label="${esc(label.name)}">
+    return `<section class="rounded-xl border border-line bg-surface p-3.5 shadow-card" data-label-color="${esc(label.color)}" style="--lab:${labelColor(label)}" aria-label="${esc(label.name)}">
       <header class="flex items-center gap-2.5">
         <span class="ml-0.5 h-2.5 w-2.5 shrink-0 rounded-full bg-[var(--lab)] ring-4 ring-[color-mix(in_srgb,var(--lab)_14%,transparent)]" aria-hidden="true"></span>
         <h2 class="min-w-0 flex-1 truncate font-display text-[15px] font-semibold tracking-[-0.012em] text-ink">${esc(label.name)}</h2>
@@ -1261,7 +1304,7 @@ function taskFormPanelHtml(project, task) {
   const labelsField = project.labels.length
     ? `<div class="flex flex-wrap gap-1.5">${project.labels.map((l) => `<label class="inline-flex cursor-pointer select-none items-center gap-1.5 rounded-full border border-line bg-surface px-2.5 py-1 text-[11.5px] font-semibold text-ink-2 transition hover:border-line-strong has-[:checked]:border-accent/50 has-[:checked]:bg-accent/10 has-[:checked]:text-accent-ink">
           <input type="checkbox" name="labelIds" value="${esc(l.id)}" class="checkbox-accent h-3 w-3"${labelIds.has(l.id) ? ' checked' : ''}>
-          <span class="h-1.5 w-1.5 rounded-full" style="background:${labelColor(l)}" aria-hidden="true"></span>${esc(l.name)}
+          <span class="h-1.5 w-1.5 rounded-full bg-[var(--lab)]" data-label-color="${esc(l.color)}" style="--lab:${labelColor(l)}" aria-hidden="true"></span>${esc(l.name)}
         </label>`).join('')}</div>`
     : `<p class="text-[11.5px] text-muted">No labels yet. Create them from the Labels page.</p>`;
 
@@ -2318,6 +2361,7 @@ document.addEventListener('visibilitychange', () => {
       rootEl.classList.toggle('dark', event.matches);
       rootEl.style.colorScheme = event.matches ? 'dark' : 'light';
       applyAccent();
+      refreshDynamicColors();
       updateThemeToggles();
     };
     if (mq.addEventListener) mq.addEventListener('change', onSchemeChange);
