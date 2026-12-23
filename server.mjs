@@ -10,14 +10,16 @@
 import http from 'node:http';
 import { createHash, randomBytes, randomUUID, scrypt as scryptCb, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
-import { readFile, stat } from 'node:fs/promises';
+import { readFile, stat, appendFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { openAuthDatabase, adaptSqlite, openUserDatabase } from './db.mjs';
+import { openAuthDatabase, adaptSqlite, openUserDatabase, userDbPath } from './db.mjs';
 import {
   BoardError, readBoard, createProject, createLabel, createGroup, createTask, updateTask,
-  archiveTask, deleteTask, createStarterWorkspace, importProjects,
+  archiveTask, deleteTask, createStarterWorkspace, importProjects, createLane, updateLane,
+  deleteLane, processDueReminders,
 } from './board.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -510,6 +512,32 @@ async function handleCreateGroup(req, res) {
   sendJson(res, 201, { group: groupRow });
 }
 
+async function handleCreateLane(req, res) {
+  const user = requireUser(req);
+  const body = await readJsonBody(req);
+  const result = withUserDb(user.id, (userDb) => createLane(userDb, req.params.id, body));
+  sendJson(res, 201, result);
+}
+
+async function handleUpdateLane(req, res) {
+  const user = requireUser(req);
+  const body = await readJsonBody(req);
+  const result = withUserDb(user.id, (userDb) => updateLane(userDb, req.params.id, body));
+  sendJson(res, 200, result);
+}
+
+async function handleDeleteLane(req, res) {
+  const user = requireUser(req);
+  let body = {};
+  try {
+    body = await readJsonBody(req);
+  } catch {
+    body = {};
+  }
+  const result = withUserDb(user.id, (userDb) => deleteLane(userDb, req.params.id, body, actorName(user)));
+  sendJson(res, 200, result);
+}
+
 async function handleCreateTask(req, res) {
   const user = requireUser(req);
   const body = await readJsonBody(req);
@@ -599,8 +627,9 @@ const CSP = [
 /* ------------------------------------------------------------------ */
 
 const TASK_ROUTE = /^\/api\/tasks\/([^/]+)(?:\/(archive|restore))?$/;
-const PROJECT_CHILD_ROUTE = /^\/api\/projects\/([^/]+)\/(tasks|labels|groups|modules)$/;
+const PROJECT_CHILD_ROUTE = /^\/api\/projects\/([^/]+)\/(tasks|labels|groups|modules|lanes)$/;
 const API_KEY_ROUTE = /^\/api\/keys\/([^/]+)$/;
+const LANE_ROUTE = /^\/api\/lanes\/([^/]+)$/;
 
 async function handleApi(req, res, url) {
   const { pathname } = url;
@@ -665,6 +694,23 @@ async function handleApi(req, res, url) {
     }
     if ((match[2] === 'groups' || match[2] === 'modules') && method === 'POST') {
       await handleCreateGroup(req, res);
+      return;
+    }
+    if (match[2] === 'lanes' && method === 'POST') {
+      await handleCreateLane(req, res);
+      return;
+    }
+  }
+
+  const laneMatch = pathname.match(LANE_ROUTE);
+  if (laneMatch) {
+    req.params = { id: laneMatch[1] };
+    if (method === 'PATCH') {
+      await handleUpdateLane(req, res);
+      return;
+    }
+    if (method === 'DELETE') {
+      await handleDeleteLane(req, res);
       return;
     }
   }
@@ -762,14 +808,88 @@ server.on('error', (err) => {
   process.exit(1);
 });
 
+/* ------------------------------------------------------------------ */
+/* Due-date reminder job (runs in-process every minute)               */
+/* ------------------------------------------------------------------ */
+
+const APP_BASE_URL = process.env.APP_BASE_URL || `http://${HOST === '0.0.0.0' ? 'localhost' : HOST}:${PORT}`;
+const REMINDER_INTERVAL_MS = Math.max(1000, Number(process.env.REMINDER_INTERVAL_MS || 60000));
+let reminderTimer = null;
+let reminderJobRunning = false;
+
+async function sendReminderEmail(message) {
+  if (process.env.MAIL_OUTBOX_FILE) {
+    await appendFile(process.env.MAIL_OUTBOX_FILE, `${JSON.stringify({ ...message, at: Date.now() })}\n`);
+    return { ok: true, provider: 'outbox' };
+  }
+  const apiKey = process.env.RESEND_API_KEY;
+  if (!apiKey) {
+    console.log(`[reminder] no mail transport configured; skipped email to ${message.to}: ${message.subject}`);
+    return { skipped: true };
+  }
+  const from = process.env.REMINDER_FROM || 'OpenKanban <onboarding@resend.dev>';
+  const res = await fetch('https://api.resend.com/emails', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ from, to: [message.to], subject: message.subject, text: message.text, html: message.html }),
+  });
+  if (!res.ok) throw new Error(`Resend HTTP ${res.status}`);
+  return { ok: true, provider: 'resend' };
+}
+
+async function runReminderJob(now = Date.now()) {
+  if (reminderJobRunning) return;
+  reminderJobRunning = true;
+  try {
+    const users = auth.all('SELECT id, email FROM user', []);
+    let totals = { checked: 0, sent: 0, skipped: 0, failed: 0 };
+    for (const user of users) {
+      const file = userDbPath(USERS_DIR, user.id);
+      if (!existsSync(file)) continue;
+      const { db: userDb, adapter } = openUserDatabase(USERS_DIR, user.id);
+      try {
+        const result = await processDueReminders(adapter, { now, to: user.email, sendEmail: sendReminderEmail, appUrl: APP_BASE_URL, log: console });
+        totals.checked += result.checked;
+        totals.sent += result.sent;
+        totals.skipped += result.skipped;
+        totals.failed += result.failed;
+      } finally {
+        userDb.close();
+      }
+    }
+    if (totals.sent > 0 || totals.failed > 0) {
+      console.log(`[reminder] checked ${totals.checked}, sent ${totals.sent}, skipped ${totals.skipped}, failed ${totals.failed}`);
+    }
+    return totals;
+  } finally {
+    reminderJobRunning = false;
+  }
+}
+
+function startReminderScheduler() {
+  if (process.env.REMINDERS === '0') return;
+  reminderTimer = setInterval(() => {
+    runReminderJob().catch((err) => console.error('[reminder] job error:', err));
+  }, REMINDER_INTERVAL_MS);
+  reminderTimer.unref?.();
+  setTimeout(() => {
+    runReminderJob().catch((err) => console.error('[reminder] job error:', err));
+  }, 1500).unref?.();
+}
+
 server.listen(PORT, HOST, () => {
   console.log(`OpenKanban listening on http://${HOST === '0.0.0.0' ? 'localhost' : HOST}:${PORT}`);
   console.log(`Auth database: ${DB_PATH}`);
   console.log(`Per-user databases: ${USERS_DIR}`);
   console.log(`Bind address: ${HOST} | Trust proxy: ${TRUST_PROXY ? 'yes' : 'no'} | First-account seed: ${SEED_FIRST_USER}`);
+  if (process.env.REMINDERS !== '0') {
+    console.log(`Reminders: every ${Math.round(REMINDER_INTERVAL_MS / 1000)}s${process.env.RESEND_API_KEY ? ' via Resend' : process.env.MAIL_OUTBOX_FILE ? ' via outbox file' : ' (no mail transport configured)'}`);
+  }
+  startReminderScheduler();
 });
 
 function shutdown() {
+  if (reminderTimer) clearInterval(reminderTimer);
   server.close(() => {
     try {
       db.close();

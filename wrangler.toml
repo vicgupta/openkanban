@@ -39,5 +39,9 @@ deleted_classes = ["UserBoardV2"]
 tag = "v5"
 new_sqlite_classes = ["UserBoardV3"]
 
+[triggers]
+crons = ["* * * * *"]
+
 [vars]
 SEED_FIRST_USER = "kanesy"
+APP_BASE_URL = "https://openkanban.vicgupta.workers.dev"

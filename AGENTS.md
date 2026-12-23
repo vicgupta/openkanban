@@ -82,16 +82,17 @@ Dockerfile, .dockerignore     Node production image (volume at /data)
      `migrations/` and apply it remotely (`wrangler d1 execute … --file=… --yes`).
    - Durable Object SQLite: `BOARD_SCHEMA` in `board.mjs` runs in the DO constructor (`CREATE TABLE IF NOT EXISTS`);
      no separate migration is needed for additive changes.
-4. **Durable Object migrations are append-only.** `wrangler.toml` lists `v1`…`v5`; never remove/reorder tags.
+4. **Existing per-user databases migrate automatically** via additive `ALTER TABLE ... ADD COLUMN` steps in `ensureBoardSchema` (`board.mjs`) — reminder columns (`reminder`, `reminder_sent_key`, `reminder_sent_at`) were added this way for Node files and live Durable Objects. Never rename SQL identifiers (`module`/`module_id`, `reminder_*`) without a real migration.
+5. **Durable Object migrations are append-only.** `wrangler.toml` lists `v1`…`v5`; never remove/reorder tags.
    Deleting a DO class wipes every instance and its SQLite data — only do that when explicitly asked to erase cloud
    data. Cloudflare requires removing the binding (an intermediate deploy) before `deleted_classes` can be applied.
-5. **Production data:** live D1 has the account `vicgupta@gmail.com`; never wipe/delete D1 users, sessions, or the
+6. **Production data:** live D1 has the account `vicgupta@gmail.com`; never wipe/delete D1 users, sessions, or the
    user's Durable Object unless the user explicitly asks. If you must test authenticated flows live, create a
    throwaway account, then remove its `session`/`api_key`/`rate_limit`/`user` rows and purge its DO data.
    Prefer testing against a local server with a temporary `DATABASE_PATH`/`USERS_DIR` (e.g. `PORT=4190`).
-6. **Never commit** `data/`, `.env`, `.dev.vars`, `.wrangler/`, `node_modules/`, or secrets. `seed/kanesy.json`
+7. **Never commit** `data/`, `.env`, `.dev.vars`, `.wrangler/`, `node_modules/`, or secrets. `seed/kanesy.json`
    is intentionally committed (Kanesy board seed).
-7. **Cache-busting:** when `public/app.js`, `public/styles.css`, or `public/theme.js` change, bump `?v=N` in
+8. **Cache-busting:** when `public/app.js`, `public/styles.css`, or `public/theme.js` change, bump `?v=N` in
    `public/index.html` so clients on cached bundles pick up the new files on reload.
 
 ## Backend parity & auth
@@ -112,6 +113,8 @@ Both `server.mjs` and `worker/index.mjs` must implement identical behaviour:
   `X-Content-Type-Options`, `X-Frame-Options: DENY`, `Referrer-Policy`, `Permissions-Policy`, HSTS.
 - JSON body limit 128 KB; errors are `{"error": "…"}` with 400/401/403/404/409/413/429/500.
 - `GET /api/auth/me` returns `{user}` or `{user:null}` (never 401 without an explicit bad key).
+- **Lanes** are per space (`createLane`, `updateLane`, `deleteLane` in `board.mjs`; routes `POST /api/projects/:id/lanes`, `PATCH/DELETE /api/lanes/:id`, DO ops `create-lane`, `update-lane`, `delete-lane`). Deleting a non-empty lane requires `moveToLaneId` and moves every card (incl. archived) with a `status` history entry; never delete the last lane. Spaces with no lanes are backfilled with the default four in `readBoard`.
+- **Reminders** live in `board.mjs` (`reminderTimeFor`, `reminderKeyFor`, `processDueReminders`, `buildReminderEmail`). Due time is 09:00 UTC on the due date; one email per `(dueDate, reminder)` is tracked via `reminder_sent_key`; `updateTask` re-arms on dueDate/reminder change and cancels on move-to-Done; `archiveTask` cancels too. Node runs `runReminderJob` every `REMINDER_INTERVAL_MS` (default 60s, `REMINDERS=0` disables) with `MAIL_OUTBOX_FILE` / Resend transport; the Worker declares `[triggers] crons = ["* * * * *"]`, handles `scheduled()` by iterating D1 users, and each DO runs `processDueReminders` (transport: `RESEND_API_KEY` or `EMAIL` binding). Without a transport reminders are skipped and stay pending.
 
 ## Frontend conventions (`public/app.js`)
 
@@ -131,7 +134,8 @@ Both `server.mjs` and `worker/index.mjs` must implement identical behaviour:
   (`applyAccent`, `refreshDynamicColors`); elements with inline colors carry `data-label-color` / `data-project-color`
   so `toggleTheme()` can refresh them in place without re-rendering (preserving unsaved form input).
   Dark mode maps spaces/labels to Night Owl accents (`NIGHT_OWL_ACCENTS` / `NIGHT_OWL_DAY_HEX` in `app.js`).
-- Modals: `openModal({type})` types `new-space`, `new-label`, `new-group`, `delete-task`, `api-keys`.
+- Modals: `openModal({type})` types `new-space`, `new-label`, `new-group`, `delete-task`, `api-keys`, `lanes`.
+- The **Lanes** modal (toolbar → Lanes) edits lanes live: rename on blur/Enter, type select, up/down reorder, add form, delete with destination confirmation. `refreshBoard()` is a promise queue (`refreshChain`) so mutation handlers always await a fetch that started after their write — keep it that way.
   `modal-form` submits via `handleModalSubmit`; `api-key-form` submits via `handleApiKeyFormSubmit`.
   `#modal-root` supports `data-action` buttons; backdrop click / Esc closes and clears `newApiKeySecret`.
 - Drag-and-drop between lanes uses native HTML5 DnD on `.card[draggable]` → `PATCH {laneId}`.
@@ -149,6 +153,8 @@ T=$(mktemp -d); DATABASE_PATH="$T/app.sqlite" USERS_DIR="$T/users" PORT=4190 nod
 - Create space → create task; edit fields; lane move; archive/restore/delete; labels/groups/spaces creation.
 - API keys: create (secret shown once), list, Bearer + X-API-Key auth, 403 on `/api/keys` with a key, revoke → 401,
   second account isolation (404).
+- Reminders: create/edit/clear on the task form; run the Node scheduler with `MAIL_OUTBOX_FILE` and verify one email per due date+reminder, no duplicates, Done/archived cancel, due-date/reminder edits re-arm, failures retry.
+- Lanes: add/rename/reorder/change type/delete (empty + non-empty with move destination), last-lane rejection, persistence after reload, cards never orphaned, task form/drag-drop use the new lanes.
 - Light/dark theme toggle (sun/moon buttons near sign-out and on auth screen), persistence after reload, icon swap,
   no lost draft while editing.
 - Responsive at 390 / 768 / 1280 / 1440 / 1920 px: no horizontal page overflow.

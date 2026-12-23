@@ -14,6 +14,7 @@ import { ensureSchema } from './db.mjs';
 import {
   BoardError, ensureBoardSchema, readBoard, createProject, createLabel, createGroup,
   createTask, updateTask, archiveTask, deleteTask, createStarterWorkspace, importProjects,
+  createLane, updateLane, deleteLane, processDueReminders,
 } from '../board.mjs';
 
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
@@ -397,6 +398,17 @@ export class UserBoardV3 extends DurableObject {
     try {
       const text = request.method === 'POST' ? await request.text() : '';
       const body = text ? JSON.parse(text) : {};
+      if (op === 'reminders') {
+        // Run due-date reminders for this user's own database (called by the Worker cron trigger).
+        const result = await processDueReminders(this.db, {
+          now: Number(body.now) || Date.now(),
+          to: body.email || '',
+          sendEmail: (message) => sendReminderEmail(this.env, message),
+          appUrl: this.env.APP_BASE_URL || 'https://openkanban.vicgupta.workers.dev',
+          log: console,
+        });
+        return Response.json(result);
+      }
       const result = this.dispatch(op, body);
       return Response.json(result);
     } catch (err) {
@@ -436,10 +448,41 @@ export class UserBoardV3 extends DurableObject {
         return archiveTask(this.db, b.taskId, Boolean(b.archived), b.actor || 'web');
       case 'delete-task':
         return deleteTask(this.db, b.taskId);
+      case 'create-lane':
+        return createLane(this.db, b.projectId, b);
+      case 'update-lane':
+        return updateLane(this.db, b.laneId, b);
+      case 'delete-lane':
+        return deleteLane(this.db, b.laneId, b, b.actor || 'web');
       default:
         throw new BoardError(404, 'Unknown board operation.');
     }
   }
+}
+
+async function sendReminderEmail(env, message) {
+  if (env.RESEND_API_KEY) {
+    const from = env.REMINDER_FROM || 'OpenKanban <onboarding@resend.dev>';
+    const res = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ from, to: [message.to], subject: message.subject, text: message.text, html: message.html }),
+    });
+    if (!res.ok) throw new Error(`Resend HTTP ${res.status}`);
+    return { ok: true, provider: 'resend' };
+  }
+  if (env.EMAIL && typeof env.EMAIL.send === 'function') {
+    await env.EMAIL.send({
+      from: env.REMINDER_FROM || 'OpenKanban <reminders@openkanban.local>',
+      to: message.to,
+      subject: message.subject,
+      text: message.text,
+      html: message.html,
+    });
+    return { ok: true, provider: 'email-binding' };
+  }
+  console.log(`[reminder] no mail transport configured; skipped email to ${message.to}: ${message.subject}`);
+  return { skipped: true };
 }
 
 async function callUserBoard(env, userId, op, payload = {}) {
@@ -579,6 +622,32 @@ async function handleCreateGroup(request, env, projectId) {
   return json(result, 201);
 }
 
+async function handleCreateLane(request, env, projectId) {
+  const user = requireUser(request);
+  const body = await readJsonBody(request);
+  const result = await callUserBoard(env, user.id, 'create-lane', { ...body, projectId });
+  return json(result, 201);
+}
+
+async function handleUpdateLane(request, env, laneId) {
+  const user = requireUser(request);
+  const body = await readJsonBody(request);
+  const result = await callUserBoard(env, user.id, 'update-lane', { ...body, laneId });
+  return json(result, 200);
+}
+
+async function handleDeleteLane(request, env, laneId) {
+  const user = requireUser(request);
+  let body = {};
+  try {
+    body = await readJsonBody(request);
+  } catch {
+    body = {};
+  }
+  const result = await callUserBoard(env, user.id, 'delete-lane', { ...body, laneId, actor: actorName(user) });
+  return json(result, 200);
+}
+
 async function handleCreateTask(request, env, projectId) {
   const user = requireUser(request);
   const body = await readJsonBody(request);
@@ -610,8 +679,9 @@ async function handleDeleteTask(request, env, taskId) {
 /* ------------------------------------------------------------------ */
 
 const TASK_ROUTE = /^\/api\/tasks\/([^/]+)(?:\/(archive|restore))?$/;
-const PROJECT_CHILD_ROUTE = /^\/api\/projects\/([^/]+)\/(tasks|labels|groups|modules)$/;
+const PROJECT_CHILD_ROUTE = /^\/api\/projects\/([^/]+)\/(tasks|labels|groups|modules|lanes)$/;
 const API_KEY_ROUTE = /^\/api\/keys\/([^/]+)$/;
+const LANE_ROUTE = /^\/api\/lanes\/([^/]+)$/;
 
 async function handleApi(request, env, url) {
   await ensureSchema(env);
@@ -644,6 +714,13 @@ async function handleApi(request, env, url) {
     if (match[2] === 'tasks' && method === 'POST') return handleCreateTask(request, env, match[1]);
     if (match[2] === 'labels' && method === 'POST') return handleCreateLabel(request, env, match[1]);
     if ((match[2] === 'groups' || match[2] === 'modules') && method === 'POST') return handleCreateGroup(request, env, match[1]);
+    if (match[2] === 'lanes' && method === 'POST') return handleCreateLane(request, env, match[1]);
+  }
+
+  const laneMatch = pathname.match(LANE_ROUTE);
+  if (laneMatch) {
+    if (method === 'PATCH') return handleUpdateLane(request, env, laneMatch[1]);
+    if (method === 'DELETE') return handleDeleteLane(request, env, laneMatch[1]);
   }
 
   match = pathname.match(TASK_ROUTE);
@@ -657,7 +734,35 @@ async function handleApi(request, env, url) {
   throw new HttpError(404, 'Not found.');
 }
 
+async function runReminderCron(env) {
+  const { results } = await env.DB.prepare('SELECT id, email FROM user').all();
+  const totals = { checked: 0, sent: 0, skipped: 0, failed: 0 };
+  for (const user of results || []) {
+    try {
+      const result = await callUserBoard(env, user.id, 'reminders', { email: user.email });
+      totals.checked += result.checked || 0;
+      totals.sent += result.sent || 0;
+      totals.skipped += result.skipped || 0;
+      totals.failed += result.failed || 0;
+    } catch (err) {
+      console.error('Reminder cron failed for user', user.id, err && err.message ? err.message : err);
+    }
+  }
+  return totals;
+}
+
 export default {
+  async scheduled(controller, env, ctx) {
+    try {
+      const totals = await runReminderCron(env);
+      if (totals.sent > 0 || totals.failed > 0 || totals.skipped > 0) {
+        console.log(`[reminder] cron checked ${totals.checked}, sent ${totals.sent}, skipped ${totals.skipped}, failed ${totals.failed}`);
+      }
+    } catch (err) {
+      console.error('Reminder cron error:', err && err.stack ? err.stack : err);
+    }
+  },
+
   async fetch(request, env) {
     const url = new URL(request.url);
     try {

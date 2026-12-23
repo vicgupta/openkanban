@@ -13,6 +13,9 @@ const STATUS_ORDER = ['backlog', 'todo', 'doing', 'done'];
 const STATUS_HEX = { backlog: '#7c88a1', todo: 'var(--color-accent)', doing: '#d97706', done: '#1a9a6c' };
 const PRIORITY_LABELS = { urgent: 'Urgent', high: 'High', medium: 'Medium', low: 'Low', none: '' };
 const PRIORITY_OPTIONS = [['none', 'No priority'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['urgent', 'Urgent']];
+const REMINDER_LABELS = { none: 'No reminder', due: 'At due time', '1h': '1 hour before', '1d': '1 day before' };
+const REMINDER_OPTIONS = [['none', 'No reminder'], ['due', 'At due time (9:00 UTC)'], ['1h', '1 hour before'], ['1d', '1 day before']];
+const LANE_STATUS_OPTIONS = [['backlog', 'Backlog'], ['todo', 'To Do'], ['doing', 'In Progress'], ['done', 'Done']];
 const COLOR_NAMES = {
   indigo: '#3e63dd', blue: '#2563eb', sky: '#0284c7', cyan: '#0891b2', teal: '#0d9488',
   green: '#16a34a', lime: '#65a30d', yellow: '#ca8a04', amber: '#d97706', orange: '#ea580c',
@@ -80,10 +83,11 @@ const state = {
   pendingTask: null,
   apiKeys: [],
   newApiKeySecret: '',
+  laneDeleteTarget: null,
 };
 
 let pollTimer = null;
-let refreshInFlight = false;
+let refreshChain = Promise.resolve();
 let toastTimer = null;
 let spinTimer = null;
 
@@ -910,6 +914,7 @@ function renderToolbar() {
   const seg = (view, label, iconName) => `<button type="button" role="tab" aria-selected="${state.view === view}" class="inline-flex h-6 items-center gap-1 rounded-md px-2 text-[11.5px] font-semibold transition ${state.view === view ? 'bg-surface text-ink shadow-sm' : 'text-muted hover:text-ink'}" data-action="view" data-view="${view}">${icon(iconName, 'h-3.5 w-3.5')}${label}</button>`;
 
   parts.push(`<div class="ml-auto flex items-center gap-2 pl-1">
+    <button type="button" class="inline-flex h-7 items-center gap-1 rounded-lg border border-line bg-surface/75 px-2 text-[11.5px] font-semibold text-ink-2 transition hover:border-line-strong hover:bg-surface" data-action="manage-lanes" title="Customize lanes">${icon('board', 'h-3.5 w-3.5')}Lanes</button>
     <span class="whitespace-nowrap text-[11.5px] tabular-nums text-muted" aria-live="polite">${meta}</span>
     <div class="inline-flex rounded-lg bg-segment p-0.5" role="tablist" aria-label="Board view">${seg('board', 'Board', 'board')}${seg('list', 'List', 'list')}</div>
   </div>`);
@@ -1259,6 +1264,9 @@ function historyHtml(task) {
       case 'due':
         text = `<b>Due date</b> ${oldV ? `${esc(oldV)} &rarr; ` : ''}${esc(newV || 'cleared')}`;
         break;
+      case 'reminder':
+        text = `<b>Reminder</b> ${esc(oldV || 'None')} &rarr; ${esc(newV || 'None')}`;
+        break;
       case 'archived':
         text = `<b>Archived</b>${newV ? ` from ${esc(newV)}` : ''}`;
         break;
@@ -1310,6 +1318,8 @@ function taskFormPanelHtml(project, task) {
   const labelIds = new Set(task ? task.labels.map((l) => l.id) : []);
   const laneOptions = project.lanes.map((l) => `<option value="${esc(l.id)}"${l.id === laneDefault ? ' selected' : ''}>${esc(l.name)}</option>`).join('');
   const prioOptions = PRIORITY_OPTIONS.map(([value, label]) => `<option value="${value}"${value === priority ? ' selected' : ''}>${label}</option>`).join('');
+  const reminder = task ? (task.reminder || 'none') : 'none';
+  const reminderOptions = REMINDER_OPTIONS.map(([value, label]) => `<option value="${value}"${value === reminder ? ' selected' : ''}>${label}</option>`).join('');
   const groupOptions = `<option value="">No group</option>${project.groups.map((m) => `<option value="${esc(m.id)}"${task && task.groupId === m.id ? ' selected' : ''}>${esc(m.name)}</option>`).join('')}`;
   const labelsField = project.labels.length
     ? `<div class="flex flex-wrap gap-1.5">${project.labels.map((l) => `<label class="inline-flex cursor-pointer select-none items-center gap-1.5 rounded-full border border-line bg-surface px-2.5 py-1 text-[11.5px] font-semibold text-ink-2 transition hover:border-line-strong has-[:checked]:border-accent/50 has-[:checked]:bg-accent/10 has-[:checked]:text-accent-ink">
@@ -1357,6 +1367,11 @@ function taskFormPanelHtml(project, task) {
             <label class="field-label" for="tf-due">Due date</label>
             <input id="tf-due" name="dueDate" type="date" class="field" value="${esc(task && task.dueDate ? task.dueDate : '')}">
           </div>
+          <div class="col-span-2">
+            <label class="field-label" for="tf-reminder">Reminder</label>
+            <div class="relative"><select id="tf-reminder" name="reminder" class="field appearance-none pr-8">${reminderOptions}</select><span class="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-muted">${icon('chevron', 'h-3.5 w-3.5')}</span></div>
+            <p class="mt-1 text-[10.5px] leading-relaxed text-muted">Emailed once by the reminder job. Due time is 9:00 UTC on the due date; editing the due date reschedules it, Done or archived cancels it.</p>
+          </div>
         </div>
         <fieldset>
           <legend class="field-label">Labels</legend>
@@ -1371,11 +1386,16 @@ function taskFormPanelHtml(project, task) {
 }
 
 function taskViewPanelHtml(project, task) {
+  const reminderText = task.reminder && task.reminder !== 'none'
+    ? `${esc(REMINDER_LABELS[task.reminder] || task.reminder)}${task.reminderSentAt ? ` <span class="font-normal text-muted">&middot; sent ${esc(relTime(task.reminderSentAt))}</span>` : ''}`
+    : '<span class="text-muted/60">No reminder</span>';
   const meta = [
     ['Status', statusPill(project, task)],
     ['Priority', prioHtml(task.priority) || '<span class="text-muted/60">None</span>'],
     ['Group', task.groupName ? esc(task.groupName) : '<span class="text-muted/60">No group</span>'],
     ['Due date', task.dueDate ? esc(formatDue(task.dueDate)) : '<span class="text-muted/60">No due date</span>'],
+    ['Reminder', reminderText],
+    ['Created', esc(formatDate(task.createdAt))],
   ];
   const metaHtml = meta.map(([label, value]) => `<div class="bg-surface/85 px-3 py-2"><dt class="text-[10.5px] font-semibold text-muted">${label}</dt><dd class="mt-1 flex min-h-5 items-center gap-1.5 text-xs font-semibold text-ink">${value}</dd></div>`).join('');
   const tags = [
@@ -1514,13 +1534,15 @@ function syncPanelClasses() {
 function openModal(modal) {
   state.modal = modal;
   renderModal();
-  const input = modalRoot.querySelector('input:not([type="radio"]), textarea');
+  const input = modalRoot.querySelector('#modal-name, #api-key-name, #lane-add-name')
+    || modalRoot.querySelector('input:not([type="radio"]):not([data-lane-name-input]), textarea');
   if (input) input.focus({ preventScroll: true });
 }
 
 function closeModal() {
   state.modal = null;
   state.newApiKeySecret = '';
+  state.laneDeleteTarget = null;
   modalRoot.innerHTML = '';
 }
 
@@ -1619,6 +1641,144 @@ function modalError(message) {
   }
 }
 
+function openLanesModal() {
+  if (!getProject()) return;
+  closeSidebar();
+  state.laneDeleteTarget = null;
+  openModal({ type: 'lanes' });
+}
+
+async function refreshLanesModal() {
+  await refreshBoard({ silent: true });
+  if (state.modal && state.modal.type === 'lanes') renderModal();
+}
+
+function moveLane(laneId, direction) {
+  const project = getProject();
+  if (!project) return;
+  const lanes = project.lanes || [];
+  const idx = lanes.findIndex((l) => l.id === laneId);
+  const next = direction === 'up' ? idx - 1 : idx + 1;
+  if (idx < 0 || next < 0 || next >= lanes.length) return;
+  modalError('');
+  authedApi(`/api/lanes/${encodeURIComponent(laneId)}`, { method: 'PATCH', body: { index: next } })
+    .then(() => refreshLanesModal())
+    .catch((err) => {
+      if (err.status !== 401) modalError(err.message || 'Could not reorder lane');
+    });
+}
+
+function renameLane(laneId, rawName) {
+  const project = getProject();
+  const lane = project && project.lanes.find((l) => l.id === laneId);
+  const name = String(rawName || '').trim();
+  if (!lane || !name || name === lane.name) {
+    if (lane && !name) renderModal();
+    return;
+  }
+  modalError('');
+  authedApi(`/api/lanes/${encodeURIComponent(laneId)}`, { method: 'PATCH', body: { name } })
+    .then(() => {
+      showToast('Lane renamed');
+      return refreshLanesModal();
+    })
+    .catch((err) => {
+      if (err.status !== 401) modalError(err.message || 'Could not rename lane');
+    });
+}
+
+function changeLaneStatus(laneId, status) {
+  const project = getProject();
+  const lane = project && project.lanes.find((l) => l.id === laneId);
+  if (!lane || !status || status === lane.status) return;
+  modalError('');
+  authedApi(`/api/lanes/${encodeURIComponent(laneId)}`, { method: 'PATCH', body: { status } })
+    .then(() => {
+      showToast('Lane type updated');
+      return refreshLanesModal();
+    })
+    .catch((err) => {
+      if (err.status !== 401) modalError(err.message || 'Could not update lane');
+    });
+}
+
+function requestDeleteLane(laneId) {
+  const project = getProject();
+  if (!project) return;
+  const lanes = project.lanes || [];
+  const lane = lanes.find((l) => l.id === laneId);
+  if (!lane) return;
+  if (lanes.length <= 1) {
+    showToast('A space needs at least one lane');
+    return;
+  }
+  const count = project.tasks.filter((t) => t.laneId === laneId).length;
+  state.laneDeleteTarget = { laneId, name: lane.name, count };
+  modalError('');
+  renderModal();
+}
+
+async function confirmDeleteLane() {
+  const target = state.laneDeleteTarget;
+  const project = getProject();
+  if (!target || !project) return;
+  let moveToLaneId = null;
+  if (target.count > 0) {
+    const select = modalRoot.querySelector('#lane-move-to');
+    moveToLaneId = select ? select.value : '';
+    if (!moveToLaneId) {
+      modalError('Choose a lane to move the cards to.');
+      return;
+    }
+  }
+  const btn = modalRoot.querySelector('[data-action="lane-delete-confirm"]');
+  if (btn) btn.disabled = true;
+  try {
+    const res = await authedApi(`/api/lanes/${encodeURIComponent(target.laneId)}`, { method: 'DELETE', body: moveToLaneId ? { moveToLaneId } : {} });
+    state.laneDeleteTarget = null;
+    await refreshLanesModal();
+    showToast(res.moved ? `Lane deleted — ${res.moved} ${plural(res.moved, 'card')} moved` : 'Lane deleted');
+  } catch (err) {
+    if (btn) btn.disabled = false;
+    if (err.status !== 401) modalError(err.message || 'Could not delete lane');
+  }
+}
+
+async function handleLaneAddSubmit(event) {
+  const form = event.target;
+  if (!form || form.id !== 'lane-add-form') return;
+  event.preventDefault();
+  const project = getProject();
+  if (!project) return;
+  const fd = new FormData(form);
+  const name = String(fd.get('name') || '').trim();
+  const status = String(fd.get('status') || 'todo');
+  if (!name) {
+    modalError('Enter a name for the new lane.');
+    const inp = modalRoot.querySelector('#lane-add-name');
+    if (inp) inp.focus();
+    return;
+  }
+  const submit = modalRoot.querySelector('#lane-add-submit');
+  if (submit) {
+    submit.disabled = true;
+    submit.textContent = 'Adding…';
+  }
+  try {
+    await authedApi(`/api/projects/${project.id}/lanes`, { method: 'POST', body: { name, status } });
+    await refreshLanesModal();
+    showToast(`Lane “${name}” added`);
+    const inp = modalRoot.querySelector('#lane-add-name');
+    if (inp) inp.focus();
+  } catch (err) {
+    if (submit) {
+      submit.disabled = false;
+      submit.innerHTML = `${icon('plus')}Add lane`;
+    }
+    if (err.status !== 401) modalError(err.message || 'Could not add lane');
+  }
+}
+
 function renderModal() {
   const modal = state.modal;
   if (!modal) {
@@ -1669,6 +1829,84 @@ function renderModal() {
               <h3 class="mb-1 text-[11px] font-semibold text-muted">Active keys</h3>
               <ul class="flex flex-col">${keyRows}</ul>
             </div>
+          </div>
+        </div>
+      </div>`;
+    return;
+  }
+  if (modal.type === 'lanes') {
+    const project = getProject();
+    if (!project) {
+      modalRoot.innerHTML = '';
+      return;
+    }
+    const lanes = project.lanes || [];
+    const target = state.laneDeleteTarget;
+    const targetLane = target ? lanes.find((l) => l.id === target.laneId) : null;
+    const rows = lanes.map((lane, idx) => `
+      <li class="flex items-center gap-1.5 border-b border-row-line py-2 last:border-b-0">
+        <div class="flex shrink-0 flex-col">
+          <button type="button" class="grid h-4 w-5 place-items-center rounded text-muted transition hover:bg-ink/5 hover:text-ink disabled:opacity-30 disabled:hover:bg-transparent" data-action="lane-move" data-lane-id="${esc(lane.id)}" data-direction="up" aria-label="Move ${esc(lane.name)} up" title="Move up"${idx === 0 ? ' disabled' : ''}>${icon('chevron', 'h-3 w-3 rotate-180')}</button>
+          <button type="button" class="grid h-4 w-5 place-items-center rounded text-muted transition hover:bg-ink/5 hover:text-ink disabled:opacity-30 disabled:hover:bg-transparent" data-action="lane-move" data-lane-id="${esc(lane.id)}" data-direction="down" aria-label="Move ${esc(lane.name)} down" title="Move down"${idx === lanes.length - 1 ? ' disabled' : ''}>${icon('chevron', 'h-3 w-3')}</button>
+        </div>
+        <input type="text" class="field h-8 min-w-0 flex-1 text-xs" value="${esc(lane.name)}" maxlength="40" data-lane-name-input data-lane-id="${esc(lane.id)}" aria-label="Lane name">
+        <div class="relative w-[104px] shrink-0">
+          <select class="field h-8 appearance-none pr-6 text-xs" data-lane-status-select data-lane-id="${esc(lane.id)}" aria-label="Lane type">
+            ${LANE_STATUS_OPTIONS.map(([value, label]) => `<option value="${value}"${lane.status === value ? ' selected' : ''}>${label}</option>`).join('')}
+          </select>
+          <span class="pointer-events-none absolute right-1.5 top-1/2 -translate-y-1/2 text-muted">${icon('chevron', 'h-3 w-3')}</span>
+        </div>
+        <button type="button" class="icon-btn h-8 w-8 shrink-0 text-muted transition hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-500/10" data-action="lane-delete" data-lane-id="${esc(lane.id)}" aria-label="Delete lane ${esc(lane.name)}" title="${lanes.length <= 1 ? 'A space needs at least one lane' : 'Delete lane'}"${lanes.length <= 1 ? ' disabled' : ''}>${icon('trash', 'h-3.5 w-3.5')}</button>
+      </li>`).join('');
+    const deletePanel = target && targetLane ? `
+      <div class="alert-warn mb-3 p-3 text-xs leading-relaxed">
+        <p class="font-semibold">Delete lane “${esc(target.name)}”?</p>
+        ${target.count > 0 ? `
+          <p class="mt-1">Its ${target.count} ${plural(target.count, 'card')} will be moved to another lane — cards are never orphaned.</p>
+          <div class="mt-2 flex flex-wrap items-center gap-2">
+            <select id="lane-move-to" class="field h-8 w-auto min-w-[150px] text-xs" aria-label="Move cards to lane">
+              ${lanes.filter((l) => l.id !== target.laneId).map((l) => `<option value="${esc(l.id)}">${esc(l.name)}</option>`).join('')}
+            </select>
+            <button type="button" class="btn btn-danger btn-sm" data-action="lane-delete-confirm">Move ${target.count} &amp; delete</button>
+            <button type="button" class="btn btn-ghost btn-sm" data-action="lane-delete-cancel">Cancel</button>
+          </div>` : `
+          <p class="mt-1">This lane is empty.</p>
+          <div class="mt-2 flex flex-wrap items-center gap-2">
+            <button type="button" class="btn btn-danger btn-sm" data-action="lane-delete-confirm">Delete lane</button>
+            <button type="button" class="btn btn-ghost btn-sm" data-action="lane-delete-cancel">Cancel</button>
+          </div>`}
+      </div>` : '';
+    modalRoot.innerHTML = `
+      <div class="fixed inset-0 z-[60] flex items-end justify-center bg-slate-950/45 p-0 backdrop-blur-[2px] sm:items-center sm:p-4" data-modal-backdrop>
+        <div class="flex max-h-[88dvh] w-full max-w-[500px] flex-col rounded-t-2xl border border-line bg-surface shadow-pop sm:rounded-2xl" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+          <div class="flex items-start gap-2.5 border-b border-line px-4 py-4 sm:px-5">
+            <span class="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-accent-soft text-accent">${icon('board', 'h-4 w-4')}</span>
+            <div class="min-w-0 flex-1">
+              <h2 id="modal-title" class="font-display text-[17px] font-semibold tracking-[-0.015em] text-ink">Lanes</h2>
+              <p class="mt-0.5 text-[11.5px] leading-relaxed text-muted">Rename, reorder, add, or remove lanes in ${esc(project.name)}. Type controls how a lane behaves (Done lanes complete cards).</p>
+            </div>
+            <button type="button" class="icon-btn -mr-1 -mt-1 h-8 w-8" data-action="modal-cancel" aria-label="Close">${icon('close')}</button>
+          </div>
+          <div class="min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-5">
+            <p id="modal-error" class="alert-error mb-3 hidden" role="alert"></p>
+            ${deletePanel}
+            <ul class="flex flex-col">${rows}</ul>
+            <form id="lane-add-form" class="mt-4 flex flex-wrap items-end gap-2 border-t border-line pt-4" novalidate>
+              <div class="min-w-0 flex-1">
+                <label class="field-label" for="lane-add-name">New lane</label>
+                <input id="lane-add-name" name="name" type="text" class="field h-8 text-xs" maxlength="40" placeholder="e.g. Review, Blocked, Shipped" autocomplete="off">
+              </div>
+              <div class="w-[112px] shrink-0">
+                <label class="field-label" for="lane-add-status">Type</label>
+                <div class="relative">
+                  <select id="lane-add-status" name="status" class="field h-8 appearance-none pr-6 text-xs">
+                    ${LANE_STATUS_OPTIONS.map(([value, label]) => `<option value="${value}"${value === 'todo' ? ' selected' : ''}>${label}</option>`).join('')}
+                  </select>
+                  <span class="pointer-events-none absolute right-1.5 top-1/2 -translate-y-1/2 text-muted">${icon('chevron', 'h-3 w-3')}</span>
+                </div>
+              </div>
+              <button type="submit" id="lane-add-submit" class="btn btn-primary btn-sm">${icon('plus')}Add lane</button>
+            </form>
           </div>
         </div>
       </div>`;
@@ -1815,6 +2053,7 @@ async function submitTaskForm(form) {
     laneId: String(fd.get('laneId') || ''),
     priority: String(fd.get('priority') || 'none'),
     groupId: String(fd.get('groupId') || '') || null,
+    reminder: String(fd.get('reminder') || 'none'),
     dueDate: String(fd.get('dueDate') || '') || null,
     labelIds: fd.getAll('labelIds').map(String),
   };
@@ -2087,9 +2326,14 @@ function reconcileBoard(board) {
   return true;
 }
 
-async function refreshBoard({ manual = false, silent = false } = {}) {
-  if (refreshInFlight || !state.user) return;
-  refreshInFlight = true;
+function refreshBoard(options = {}) {
+  // Queue board refreshes so mutation handlers always await a fetch that started after their write.
+  refreshChain = refreshChain.then(() => doRefreshBoard(options), () => doRefreshBoard(options));
+  return refreshChain;
+}
+
+async function doRefreshBoard({ manual = false, silent = false } = {}) {
+  if (!state.user) return;
   if (manual) setSpinning(true);
   try {
     const board = await authedApi('/api/board');
@@ -2118,7 +2362,6 @@ async function refreshBoard({ manual = false, silent = false } = {}) {
     }
     if (manual) showToast('Could not refresh — retrying');
   } finally {
-    refreshInFlight = false;
     if (manual) {
       spinTimer = setTimeout(() => setSpinning(false), 450);
     } else {
@@ -2343,6 +2586,22 @@ document.addEventListener('click', (e) => {
     case 'revoke-api-key':
       revokeApiKey(el.dataset.keyId, el.dataset.keyName);
       break;
+    case 'manage-lanes':
+      openLanesModal();
+      break;
+    case 'lane-move':
+      moveLane(el.dataset.laneId, el.dataset.direction);
+      break;
+    case 'lane-delete':
+      requestDeleteLane(el.dataset.laneId);
+      break;
+    case 'lane-delete-cancel':
+      state.laneDeleteTarget = null;
+      renderModal();
+      break;
+    case 'lane-delete-confirm':
+      confirmDeleteLane();
+      break;
     case 'toggle-theme':
       toggleTheme();
       break;
@@ -2366,6 +2625,20 @@ panel.addEventListener('submit', (e) => {
 
 modalRoot.addEventListener('submit', handleModalSubmit);
 modalRoot.addEventListener('submit', handleApiKeyFormSubmit);
+modalRoot.addEventListener('submit', handleLaneAddSubmit);
+modalRoot.addEventListener('change', (e) => {
+  const t = e.target;
+  if (!t || !t.matches) return;
+  if (t.matches('[data-lane-name-input]')) renameLane(t.dataset.laneId, t.value);
+  else if (t.matches('[data-lane-status-select]')) changeLaneStatus(t.dataset.laneId, t.value);
+});
+modalRoot.addEventListener('keydown', (e) => {
+  const t = e.target;
+  if (t && t.matches && t.matches('[data-lane-name-input]') && e.key === 'Enter') {
+    e.preventDefault();
+    t.blur();
+  }
+});
 
 toolbar.addEventListener('change', (e) => {
   if (e.target && e.target.id === 'group-select') {

@@ -119,23 +119,27 @@ One account owns zero or more **spaces** (`projects` in the API). Each space bel
 | `themeColors` | string | Hex accent used by the UI (e.g. `#0d9488`). |
 | `themeMode`, `themeIntensity`, `themeGrain` | | UI theme settings (`auto`, 50, 0 by default). |
 | `createdAt` | number | Epoch ms. |
-| `lanes` | Lane[] | Always the four default lanes when created by the API. |
+| `lanes` | Lane[] | Ordered lanes of this space (new spaces start with Backlog, To Do, In Progress, Done; fully customizable). |
 | `labels` | Label[] | |
 | `groups` | Group[] | Legacy alias `modules` is also returned (same content). |
 | `tasks` | Task[] | Includes archived tasks (`archivedAt != null`). |
 
 ### Lane
 
-Default lanes created with every new space (fixed; no API to add/edit/delete lanes):
+Every new space starts with four default lanes, and lanes are **customizable per space** (add, rename, reorder, delete — see §4.4):
 
-| `name` | `status` | meaning |
+| Default `name` | `status` (type) | meaning |
 |---|---|---|
 | `Backlog` | `backlog` | not scheduled |
 | `To Do` | `todo` | default lane for new tasks |
 | `In Progress` | `doing` | active |
 | `Done` | `done` | completed (`completedAt` set when moved here) |
 
-Each lane: `{ "id": uuid, "name": "To Do", "status": "todo" }`. Task `status` is derived from its lane; move tasks by setting `laneId`.
+Each lane: `{ "id": uuid, "name": "To Do", "status": "todo" }`.
+- `name` is 1–40 chars and unique per space (case-insensitive). `status` is the lane's **type**: `backlog` | `todo` | `doing` | `done`; new lanes default to `todo`.
+- A task's `status` is derived from its lane's type. Moving a task into a `done`-type lane sets `completedAt`; moving it out clears it. Changing a lane's type applies the same rule to all cards currently in that lane.
+- A space always keeps **at least one lane**. Deleting a lane that contains cards requires `moveToLaneId`; all its cards (including archived ones) are moved to that lane and a `status` history entry is written, so cards are never orphaned.
+- Legacy spaces without lane rows are backfilled with the default four on read.
 
 ### Label
 
@@ -161,7 +165,9 @@ Each lane: `{ "id": uuid, "name": "To Do", "status": "todo" }`. Task `status` is
 | `title` | string | 1–200 chars, trimmed. |
 | `notes` | string | Markdown, ≤ 20,000 chars. Rendered in UI (bold, italics, lists, code, quotes, links). |
 | `priority` | string | `none` \| `low` \| `medium` \| `high` \| `urgent` (default `none`). |
-| `dueDate` | string \| null | `YYYY-MM-DD`. |
+| `dueDate` | string \| null | `YYYY-MM-DD` (due time for reminders is 09:00 UTC on that date). |
+| `reminder` | string | `none` \| `due` \| `1h` \| `1d` (default `none`). See §4.5. |
+| `reminderSentAt` | number \| null | Epoch ms when the reminder email was sent; `null` until then. |
 | `createdAt` | number | Epoch ms. |
 | `completedAt` | number \| null | Set when moved into a `done` lane, cleared when moved out. |
 | `archivedAt` | number \| null | Non-null while archived. Archived tasks still appear in `/api/board`; filter them yourself. |
@@ -175,7 +181,7 @@ Legacy aliases also present on every task: `moduleId` (= `groupId`), `moduleName
 ### Change (history entry)
 
 `{ "seq": 12, "at": 1797894000000, "field": "priority", "oldValue": "No priority", "newValue": "High", "actor": "Vic Gupta" }`
-- `field`: `created`, `title`, `notes` (text truncated to 240 chars in history), `priority`, `status` (old lane name → new lane name), `group` (legacy rows use `module`), `labels` (comma-separated names), `due`, `archived`, `restored`.
+- `field`: `created`, `title`, `notes` (text truncated to 240 chars in history), `priority`, `status` (old lane name → new lane name), `group` (legacy rows use `module`), `labels` (comma-separated names), `due`, `reminder` (old label → new label), `archived`, `restored`.
 - `actor` is the account name (falling back to email); seeded tasks use `OpenBoard import` / `OpenKanban`.
 
 ### Enums
@@ -245,13 +251,15 @@ Create a task. Body:
 | `groupId` | no | Group ID in this space, or `null`/omit for none (legacy `moduleId` accepted) |
 | `labelIds` | no | Array of label IDs in this space; replaces the set |
 | `dueDate` | no | `YYYY-MM-DD` or `null` |
+| `reminder` | no | `none` (default), `due`, `1h`, or `1d` |
 
 `201 {"task":{"id":"…","displayId":"CW-1","number":1}}`. Errors: `404 Space not found.`, `400` for invalid title/priority/date/lane/group/labels.
 
 #### `PATCH /api/tasks/:id`
-Update only the fields provided (all optional): `title`, `notes`, `laneId`, `priority`, `groupId` (or legacy `moduleId`), `labelIds`, `dueDate`.
-- `groupId: null` clears the group; `dueDate: null` clears the due date; `labelIds: []` removes all labels; `labelIds` is a full replacement.
+Update only the fields provided (all optional): `title`, `notes`, `laneId`, `priority`, `groupId` (or legacy `moduleId`), `labelIds`, `dueDate`, `reminder`.
+- `groupId: null` clears the group; `dueDate: null` clears the due date; `labelIds: []` removes all labels; `labelIds` is a full replacement; `reminder: "none"` clears the reminder.
 - Moving to a `done` lane sets `completedAt`; moving out clears it.
+- **Reminders:** changing `dueDate` or `reminder` re-arms the reminder for the new date/setting (a new email is sent once at the new reminder time). Moving a card to a `done` lane cancels its pending reminder for the current due date + setting (reopening the card without changing those does not fire it; changing them re-arms it).
 - If nothing actually changes: `200 {"ok":true,"changed":false}`; otherwise history entries are added and `200 {"ok":true,"changed":true}`.
 - Errors: `404 Task not found.`, `400` for invalid values.
 
@@ -261,8 +269,36 @@ Body: `{}` or omitted. `200 {"ok":true,"changed":true|false}` (idempotent). Arch
 #### `DELETE /api/tasks/:id`
 Permanently deletes the task, its labels links and its history. `200 {"ok":true}`. Works on active or archived tasks. Prefer archive when unsure; deletion is irreversible.
 
+### 4.4 Lanes (customizable per space)
+
+| Method | Path | Body | Result |
+|---|---|---|---|
+| `POST` | `/api/projects/:id/lanes` | `{ "name": "Review", "status": "doing" }` | `201 {"lane":{id,name,status},"lanes":[…all lanes in order…]}` — new lane appended at the end; `status` optional, default `todo` |
+| `PATCH` | `/api/lanes/:id` | any of `name`, `status`, `index` | `200 {"ok":true,"lane":{…},"lanes":[…all lanes in order…]}` |
+| `DELETE` | `/api/lanes/:id` | `{ "moveToLaneId": "<lane-id>" }` (required only when the lane has cards; query `?moveTo=<lane-id>` also accepted) | `200 {"ok":true,"moved":N,"lanes":[…remaining lanes…]}` |
+
+- **Rename**: `PATCH {"name":"Code Review"}`. **Change type**: `PATCH {"status":"done"}` (sets/clears `completedAt` on the lane's cards). **Reorder**: `PATCH {"index": 1}` moves the lane to 0-based position 1 (other lanes shift); the returned `lanes` array is the new order. Any combination works in one PATCH.
+- **Delete**: fails with `400` if it is the only lane, if the lane has cards and `moveToLaneId` is missing, or if the destination is not another lane in the same space. On success all cards in the deleted lane (including archived) move to the destination, get a `status` history entry (old lane name → new lane name), and `completedAt` is set/cleared according to the destination's type.
+- Errors: `404 Lane not found.` / `404 Space not found.`, `409 A lane with that name already exists in this space.`, `400` for invalid name/type/index/destination.
+- Reordering/renaming/deleting a lane does **not** change any card IDs or numbers; `project.lanes` in `GET /api/board` always reflects the current order.
+
+### 4.5 Due-date reminders & email delivery
+
+- A task can carry one reminder: `none`, `due` (at due time), `1h` (1 hour before), or `1d` (1 day before). Due dates are date-only; the due time is **09:00 UTC on the due date** (so `1d` fires 09:00 UTC the previous day, `1h` fires 08:00 UTC on the due date).
+- A periodic job processes pending reminders:
+  - **Node:** in-process job every 60 s (`REMINDER_INTERVAL_MS`, default `60000`, min 1000; disable with `REMINDERS=0`).
+  - **Cloudflare:** Cron Trigger `* * * * *` (every minute) iterates accounts and asks each user's Durable Object to process its reminders.
+- At most **one email per task per (due date + reminder setting)**. A successful send records `reminderSentAt`; repeated job runs do not duplicate it. Failed delivery is retried on the next run (not marked sent). If no mail transport is configured the reminder is skipped and stays pending.
+- **Done / archived cancels** a pending reminder for the current cycle; reopening/restoring does not resurrect it. Changing `dueDate` or `reminder` re-arms it for the new value.
+- Email content: recipient = account email; subject `Reminder: <title> — <when> (<due date>)`; text + HTML body with due date, space/lane, priority, and a link `${APP_BASE_URL}/?project=<KEY>&task=<DISPLAY_ID>#/board`.
+- Mail transport configuration:
+  - `RESEND_API_KEY` (+ optional `REMINDER_FROM`, default `OpenKanban <onboarding@resend.dev>`) → sends via `https://api.resend.com/emails`. Works on Node and Workers.
+  - Cloudflare only: an `EMAIL` `send_email` binding is used when `RESEND_API_KEY` is not set.
+  - Node only: `MAIL_OUTBOX_FILE=/path/outbox.jsonl` appends JSON lines instead of sending (for tests/local development).
+  - `APP_BASE_URL` sets the link host in emails.
+
 #### Not available via the API (as of this version)
-- Rename/delete a space, lane, group, or label (you can only create spaces/groups/labels and assign them to tasks).
+- Rename/delete a space, group, or label (spaces/groups/labels can only be created; lanes can be added/renamed/reordered/deleted; tasks can be assigned). Groups/labels cannot be edited or deleted through the API yet.
 - Edit a user's name/email/password or delete an account.
 - Pagination or filtered board queries — fetch `/api/board` and filter client-side.
 
@@ -386,10 +422,12 @@ await r.json();
 
 - **Read before you write.** Fetch `/api/board` first; use real `project.id`, `lane.id`, `groupId`, `label.id`, `task.id`.
 - **Lane moves** are `PATCH /api/tasks/:id` with `{ "laneId": "…" }` — there is no separate move endpoint. `status` and `completedAt` update automatically.
+- **Lanes are per space**: use the IDs from `project.lanes`; add/rename/reorder/delete with the `/api/lanes` endpoints. Never delete a non-empty lane without `moveToLaneId` (the API rejects it with 400).
+- **Reminders**: set `reminder` together with `dueDate`; due time is 09:00 UTC. After changing due date/reminder, the new cycle sends at most once. Finished/archived cards are skipped.
 - **Archived tasks** remain in `/api/board`; filter with `t.archivedAt == null` for active work. Archive is reversible (`restore`); `DELETE` is permanent.
-- **Clearing fields**: `{ "groupId": null }`, `{ "dueDate": null }`, `{ "labelIds": [] }`.
+- **Clearing fields**: `{ "groupId": null }`, `{ "dueDate": null }`, `{ "labelIds": [] }`, `{ "reminder": "none" }`.
 - **Duplicate names**: labels and groups are unique per space (case-insensitive) → create once, then reuse the returned ID; `409` means it already exists.
-- **Don't invent endpoints** for renaming/deleting spaces, groups, labels, or lanes — they don't exist yet. Only spaces/groups/labels can be created; tasks can be created, updated, archived, restored, deleted.
+- **Don't invent endpoints** for renaming/deleting spaces, groups, or labels — they don't exist yet. Spaces/groups/labels can only be created; lanes have full add/rename/reorder/delete endpoints; tasks can be created, updated, archived, restored, deleted.
 - **Rate limits**: don't hammer login/signup; reuse a valid key/session. API keys are not rate-limited currently, but be reasonable (poll `/api/board` at ≥5 s intervals).
 - **Secrets**: an API key is a bearer credential. Keep it out of logs, prompts, and commits; revoke compromised keys with `DELETE /api/keys/:id`.
 - **API key vs session**: use API keys for automation; use the cookie session only to create/list/revoke keys.

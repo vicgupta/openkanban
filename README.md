@@ -29,7 +29,9 @@ Every account's board data lives in its **own SQLite database** — never in sha
 
 - **Email/password accounts** — sign up, sign in, sign out, 30-day sessions, rate-limited login, CSRF origin checks, security headers. Passwords use `scrypt` on Node and PBKDF2-SHA256 (100,000 iterations) on Workers.
 - **API keys** — create and revoke per-account keys from **API keys** in the sidebar; call the API with `Authorization: Bearer <key>` or `X-API-Key: <key>`.
-- **Editable board** — create spaces/tasks/labels/groups; edit title, Markdown notes, lane, priority, group, due date, labels; drag cards between lanes on desktop; archive/restore; delete with confirmation; History on every task.
+- **Editable board** — create spaces/tasks/labels/groups; edit title, Markdown notes, lane, priority, group, due date, reminder, labels; drag cards between lanes on desktop; archive/restore; delete with confirmation; History on every task.
+- **Customizable lanes per space** — **Lanes** button in the board toolbar opens a manager to add, rename, reorder (up/down), change type, and delete lanes; deleting a lane with cards asks for a destination lane and moves every card there (never orphaned). New spaces start with Backlog / To Do / In Progress / Done.
+- **Due-date reminders** — choose none / at due time (09:00 UTC) / 1 hour before / 1 day before on any task. A scheduled job (Node in-process every minute; Cloudflare Cron Trigger `* * * * *`) emails one reminder per task per due date + setting. Done lanes and archived cards cancel pending reminders; changing the due date or reminder reschedules.
 - **Views** — Board, List, Groups, Labels; search (`⌘K`) and label/group/archived filters.
 - **Tailwind CSS v4** — compiled ahead of time into `public/styles.css`; no CDN and no runtime CSS framework.
 - **Tight desktop UI** — 224 px sidebar, 48 px top bar, 40 px filter bar, full-height lanes with internal scroll.
@@ -60,6 +62,12 @@ Environment variables:
 | `COOKIE_SECURE` | unset | Force `Secure` on the session cookie (automatic on HTTPS with `TRUST_PROXY=1`) |
 | `ALLOWED_ORIGINS` | unset | Comma-separated extra origins allowed for write requests |
 | `SEED_FIRST_USER` | `kanesy` | `kanesy` or `starter` — what the first registered account receives |
+| `REMINDERS` | unset | Set `0` to disable the Node reminder job |
+| `REMINDER_INTERVAL_MS` | `60000` | How often the Node reminder job runs (min 1000) |
+| `RESEND_API_KEY` | unset | Enables reminder emails through Resend (Node + Cloudflare) |
+| `REMINDER_FROM` | `OpenKanban <onboarding@resend.dev>` | From address for reminder emails |
+| `MAIL_OUTBOX_FILE` | unset | Node dev/test: append reminder emails as JSON lines to this file instead of sending |
+| `APP_BASE_URL` | request host | Base URL used for task links inside reminder emails |
 
 `DATABASE_PATH=data/app.sqlite` and `USERS_DIR=data/users`. To move an account between servers, copy its `data/users/<uuid>.sqlite` (after stopping writes or using `sqlite3 file ".backup copy.sqlite"`).
 
@@ -130,7 +138,9 @@ For consistent backups: `sqlite3 data/app.sqlite ".backup backup-app.sqlite"` an
 - Request bodies are capped at 128 KB; titles, notes, labels, and dates are validated and length-limited; note Markdown is HTML-escaped before formatting.
 - API keys look like `ok_<base64url>`; only their SHA-256 hash and a short display prefix are stored (shown once on creation). Keys have full access to the owning account's boards, are limited to 20 active keys per account, can be revoked instantly, and keep working after a browser logout until revoked. Managing keys (list/create/delete) requires a signed-in browser session, not an API key.
 
-Not included yet: email verification, password reset emails, OAuth/SSO, 2FA, real-time websockets (the board polls every 5 seconds and refreshes after mutations).
+Not included yet: email verification, password reset emails, OAuth/SSO, 2FA, real-time websockets (the board polls every 5 seconds and refreshes after mutations), push/SMS/recurring reminders.
+
+Reminder email delivery needs a transport: set `RESEND_API_KEY` (plus optional `REMINDER_FROM`) as a Worker secret / Node env var, or on Cloudflare bind an `EMAIL` `send_email` binding. Without one, due reminders are logged as skipped and stay pending until a transport is configured. On Cloudflare add `wrangler secret put RESEND_API_KEY` and redeploy; the Cron Trigger is declared in `wrangler.toml`.
 
 ## Project layout
 
@@ -171,11 +181,12 @@ Authenticated (session cookie, or `Authorization: Bearer <key>` / `X-API-Key: <k
 - `DELETE /api/keys/:id` — revoke a key — **session only**
 - `GET /api/board` — spaces with lanes, labels, groups, tasks (including archived), and history
 - `POST /api/projects` `{ name, color? }`
-- `POST /api/projects/:id/tasks` `{ title, notes?, laneId?, priority?, groupId?, labelIds?, dueDate? }`
-- `PATCH /api/tasks/:id` — any of title, notes, laneId, priority, groupId, labelIds, dueDate
+- `POST /api/projects/:id/tasks` `{ title, notes?, laneId?, priority?, groupId?, labelIds?, dueDate?, reminder? }`
+- `PATCH /api/tasks/:id` — any of title, notes, laneId, priority, groupId, labelIds, dueDate, reminder
 - `POST /api/tasks/:id/archive` · `POST /api/tasks/:id/restore` · `DELETE /api/tasks/:id`
 - `POST /api/projects/:id/labels` `{ name, color? }`
 - `POST /api/projects/:id/groups` `{ name, description? }`
+- `POST /api/projects/:id/lanes` `{ name, status? }` · `PATCH /api/lanes/:id` `{ name?, status?, index? }` · `DELETE /api/lanes/:id` `{ moveToLaneId? }`
 
 Backward compatibility: responses also include legacy `modules` / `moduleId` / `moduleName` aliases, `POST /api/projects/:id/modules` and `moduleId` inputs are still accepted, and `public/index.html` loads assets with a `?v=` cache-busting query so stale cached bundles recover on reload.
 
