@@ -90,9 +90,10 @@ Dockerfile, .dockerignore     Node production image (volume at /data)
    user's Durable Object unless the user explicitly asks. If you must test authenticated flows live, create a
    throwaway account, then remove its `session`/`api_key`/`rate_limit`/`user` rows and purge its DO data.
    Prefer testing against a local server with a temporary `DATABASE_PATH`/`USERS_DIR` (e.g. `PORT=4190`).
-7. **Never commit** `data/`, `.env`, `.dev.vars`, `.wrangler/`, `node_modules/`, or secrets. `seed/kanesy.json`
+7. **Pushing to `main` auto-deploys.** `.github/workflows/deploy.yml` runs `npm ci`, `npm run build:css`, `npm run docs:sync`, then `wrangler deploy` with the `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ACCOUNT_ID` repo secrets (and smoke-tests `/api/health`). Test locally before pushing; never push unverified Worker changes. If secrets are absent the deploy step is skipped with a notice. D1 migrations are NOT applied by the workflow — run `wrangler d1 execute … --remote --file=… --yes` manually, and remember existing per-user/DO schemas migrate via `ensureBoardSchema`.
+8. **Never commit** `data/`, `.env`, `.dev.vars`, `.wrangler/`, `node_modules/`, or secrets. `seed/kanesy.json`
    is intentionally committed (Kanesy board seed).
-8. **Cache-busting:** when `public/app.js`, `public/styles.css`, or `public/theme.js` change, bump `?v=N` in
+9. **Cache-busting:** when `public/app.js`, `public/styles.css`, or `public/theme.js` change, bump `?v=N` in
    `public/index.html` so clients on cached bundles pick up the new files on reload.
 
 ## Backend parity & auth

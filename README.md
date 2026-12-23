@@ -105,6 +105,23 @@ npx wrangler deploy
 - `SEED_FIRST_USER = "kanesy"` is set in `wrangler.toml`. The first account to sign up claims the seed via the `meta` table and gets Kanesy; later accounts get the starter workspace. To reset the live database, delete rows from `user`, `session`, `rate_limit`, and `meta` in D1 (`wrangler d1 execute openkanban-db --remote --command "DELETE FROM ..."`); existing Durable Objects for deleted users become orphaned and unreachable.
 - Workers has no Node `scrypt`, so the Worker uses PBKDF2-SHA256 (100,000 iterations, random per-user salt) via Web Crypto. Rate limits are stored in D1 so they work across isolates.
 
+### Automatic deploys (GitHub Actions)
+
+Pushing to `main` deploys the Worker automatically via `.github/workflows/deploy.yml`:
+
+1. `npm ci` → `npm run build:css` → `npm run docs:sync` (so built CSS and published docs always match the commit).
+2. `npx wrangler@4.169.0 deploy` using repository secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
+3. Smoke-tests `/api/health` and `/` on the live URL.
+
+Setup (one-time):
+
+- Create a Cloudflare API token at <https://dash.cloudflare.com/profile/api-tokens> → **Create Token** → **Edit Cloudflare Workers** template (or custom with Account → Workers Scripts: Edit and Account → Account Settings: Read).
+- Add it as a repository secret: `gh secret set CLOUDFLARE_API_TOKEN -R vicgupta/openkanban` (paste the token when prompted), or in GitHub → Settings → Secrets and variables → Actions.
+- `CLOUDFLARE_ACCOUNT_ID` is already set as a repository secret (`56cb98de2a66f2b974fcb4ec204440bb`).
+- If the secrets are missing, the workflow still runs the build steps and skips the deploy with a notice instead of failing. You can also trigger it manually: `gh workflow run deploy.yml -R vicgupta/openkanban`.
+
+Notes: the workflow runs `wrangler deploy` only — D1 schema migrations (`wrangler d1 execute … --file=…`) are still applied manually when a new migration is added. Workers Builds (Cloudflare's native Git integration) is not required; do not enable both.
+
 ## Docker / VPS
 
 ```bash
