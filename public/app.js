@@ -1344,10 +1344,7 @@ function taskFormPanelHtml(project, task) {
   const reminderOptions = REMINDER_OPTIONS.map(([value, label]) => `<option value="${value}"${value === reminder ? ' selected' : ''}>${label}</option>`).join('');
   const groupOptions = `<option value="">No group</option>${project.groups.map((m) => `<option value="${esc(m.id)}"${task && task.groupId === m.id ? ' selected' : ''}>${esc(m.name)}</option>`).join('')}`;
   const labelsField = project.labels.length
-    ? `<div class="flex flex-wrap gap-1.5">${project.labels.map((l) => `<label class="inline-flex cursor-pointer select-none items-center gap-1.5 rounded-full border border-line bg-surface px-2.5 py-1 text-[11.5px] font-semibold text-ink-2 transition hover:border-line-strong has-[:checked]:border-accent/50 has-[:checked]:bg-accent/10 has-[:checked]:text-accent-ink">
-          <input type="checkbox" name="labelIds" value="${esc(l.id)}" class="checkbox-accent h-3 w-3"${labelIds.has(l.id) ? ' checked' : ''}>
-          <span class="h-1.5 w-1.5 rounded-full bg-[var(--lab)]" data-label-color="${esc(l.color)}" style="--lab:${labelColor(l)}" aria-hidden="true"></span>${esc(l.name)}
-        </label>`).join('')}</div>`
+    ? labelTogglesHtml(project, labelIds, 'name="labelIds"')
     : `<p class="text-[11.5px] text-muted">No labels yet. Create them from the Labels page.</p>`;
 
   return `
@@ -1370,7 +1367,7 @@ function taskFormPanelHtml(project, task) {
             <label class="field-label mb-0" for="tf-notes">Notes</label>
             <span class="text-[10.5px] text-muted">Markdown supported</span>
           </div>
-          <textarea id="tf-notes" name="notes" rows="7" class="field text-[12.5px]" placeholder="Add context, links, keyword lists, checklists…" maxlength="20000">${esc(task ? task.notes : '')}</textarea>
+          <textarea id="tf-notes" name="notes" rows="7" class="field text-[12.5px] lg:min-h-[260px]" placeholder="Add context, links, keyword lists, checklists…" maxlength="20000">${esc(task ? task.notes : '')}</textarea>
         </div>
         <div class="grid grid-cols-2 gap-3">
           <div>
@@ -1407,15 +1404,26 @@ function taskFormPanelHtml(project, task) {
     </form>`;
 }
 
-function groupPickerHtml(project, task) {
-  if (!project.groups.length) return '<span class="text-muted/60">No group</span>';
-  const options = project.groups.map((m) => `<option value="${esc(m.id)}"${task.groupId === m.id ? ' selected' : ''}>${esc(m.name)}</option>`).join('');
+// Inline controls in the task panel; each saves as soon as it changes (see savePanelField).
+const PANEL_CONTROL = 'h-7 w-full cursor-pointer rounded-md border border-line bg-surface pl-2 text-xs font-semibold text-ink outline-none transition hover:border-line-strong focus:border-accent focus:ring-2 focus:ring-accent/15 disabled:opacity-60';
+
+function panelSelectHtml(id, field, label, options, selected) {
   return `<span class="relative block w-full min-w-0">
-    <select id="panel-group-select" data-task-id="${esc(task.id)}" aria-label="Group" class="h-7 w-full cursor-pointer appearance-none truncate rounded-md border border-line bg-surface pl-2 pr-7 text-xs font-semibold text-ink outline-none transition hover:border-line-strong focus:border-accent focus:ring-2 focus:ring-accent/15 disabled:opacity-60">
-      <option value="">No group</option>${options}
-    </select>
+    <select id="${id}" data-task-field="${field}" aria-label="${label}" class="${PANEL_CONTROL} appearance-none truncate pr-7">${options.map(([value, text]) => `<option value="${esc(value)}"${value === selected ? ' selected' : ''}>${esc(text)}</option>`).join('')}</select>
     <span class="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-muted">${icon('chevron', 'h-3 w-3')}</span>
   </span>`;
+}
+
+function groupPickerHtml(project, task) {
+  if (!project.groups.length) return '<span class="text-muted/60">No group</span>';
+  return panelSelectHtml('panel-group-select', 'groupId', 'Group', [['', 'No group'], ...project.groups.map((m) => [m.id, m.name])], task.groupId || '');
+}
+
+function labelTogglesHtml(project, selectedIds, attrs) {
+  return `<div class="flex flex-wrap gap-1.5">${project.labels.map((l) => `<label class="inline-flex cursor-pointer select-none items-center gap-1.5 rounded-full border border-line bg-surface px-2.5 py-1 text-[11.5px] font-semibold text-ink-2 transition hover:border-line-strong has-[:checked]:border-accent/50 has-[:checked]:bg-accent/10 has-[:checked]:text-accent-ink">
+      <input type="checkbox" ${attrs} value="${esc(l.id)}" class="checkbox-accent h-3 w-3"${selectedIds.has(l.id) ? ' checked' : ''}>
+      <span class="h-1.5 w-1.5 rounded-full bg-[var(--lab)]" data-label-color="${esc(l.color)}" style="--lab:${labelColor(l)}" aria-hidden="true"></span>${esc(l.name)}
+    </label>`).join('')}</div>`;
 }
 
 function taskViewPanelHtml(project, task) {
@@ -1424,17 +1432,16 @@ function taskViewPanelHtml(project, task) {
     : '<span class="text-muted/60">No reminder</span>';
   const meta = [
     ['Status', statusPill(project, task)],
-    ['Priority', prioHtml(task.priority) || '<span class="text-muted/60">None</span>'],
+    ['Priority', panelSelectHtml('panel-priority-select', 'priority', 'Priority', PRIORITY_OPTIONS, task.priority || 'none')],
     ['Group', groupPickerHtml(project, task)],
-    ['Due date', task.dueDate ? esc(formatDue(task.dueDate)) : '<span class="text-muted/60">No due date</span>'],
+    ['Due date', `<input id="panel-due-input" type="date" data-task-field="dueDate" data-saved="${esc(task.dueDate || '')}" value="${esc(task.dueDate || '')}" min="1000-01-01" max="9999-12-31" aria-label="Due date" class="${PANEL_CONTROL} pr-2">`],
     ['Reminder', reminderText],
     ['Created', esc(formatDate(task.createdAt))],
   ];
   const metaHtml = meta.map(([label, value]) => `<div class="bg-surface/85 px-3 py-2"><dt class="text-[10.5px] font-semibold text-muted">${label}</dt><dd class="mt-1 flex min-h-5 items-center gap-1.5 text-xs font-semibold text-ink">${value}</dd></div>`).join('');
-  const tags = [
-    ...task.labels.map(labelChipHtml),
-    task.groupName ? groupChipHtml(task.groupName) : '',
-  ].join('');
+  const labelsHtmlBlock = project.labels.length
+    ? labelTogglesHtml(project, new Set(task.labels.map((l) => l.id)), 'data-task-field="labelIds"')
+    : `<button type="button" class="btn btn-ghost btn-sm" data-action="new-label">${icon('plus')}New label</button>`;
 
   return `
     <header class="flex h-12 shrink-0 items-center gap-2 border-b border-line bg-surface/90 px-3.5 sm:px-4">
@@ -1446,9 +1453,12 @@ function taskViewPanelHtml(project, task) {
     </header>
     <div class="min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-5" data-panel-body>
       <h2 class="font-display text-[20px] font-bold leading-snug tracking-[-0.02em] text-ink" id="panel-title">${esc(task.title)}</h2>
-      ${tags ? `<div class="mt-2.5 flex flex-wrap gap-1">${tags}</div>` : ''}
       ${task.archivedAt ? `<div class="mt-3.5 alert-warn flex items-start gap-2 px-3 py-2 text-xs leading-relaxed">${icon('archive', 'h-4 w-4 shrink-0')}<span>Archived on ${esc(formatDate(task.archivedAt))}. Restore it to put it back on the board.</span></div>` : ''}
-      <dl class="mt-3.5 grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-line bg-line">${metaHtml}</dl>
+      <dl class="mt-3.5 grid grid-cols-2 lg:grid-cols-3 gap-px overflow-hidden rounded-xl border border-line bg-line">${metaHtml}</dl>
+      <section class="mt-4" aria-label="Labels">
+        <h3 class="mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-ink-2">${icon('labels', 'h-3.5 w-3.5 text-muted')}Labels</h3>
+        ${labelsHtmlBlock}
+      </section>
       <section class="mt-4" aria-label="Notes">
         <h3 class="mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-ink-2">${icon('notes', 'h-3.5 w-3.5 text-muted')}Notes</h3>
         ${task.notes.trim() ? `<div class="md">${renderMarkdown(task.notes)}</div>` : '<p class="text-xs text-muted">No notes on this task yet.</p>'}
@@ -2251,26 +2261,44 @@ async function moveTaskToLane(taskId, laneId) {
   }
 }
 
-async function changeTaskGroup(select) {
-  const { taskId } = select.dataset;
-  const groupId = select.value || null;
-  const groupName = select.selectedOptions[0]?.textContent || '';
-  const viewingTask = () => state.panelOpen && state.panelMode === 'view' && state.selectedTaskId === taskId;
-  // Block Edit while saving so the form can't open with (and later save back) the old group.
-  const editBtn = panel.querySelector('[data-action="panel-edit"]');
-  select.disabled = true;
-  if (editBtn) editBtn.disabled = true;
+let dueTimer = null;
+
+// Date inputs fire "change" for every typed segment, so wait for a pause (or blur / Enter),
+// and never save a half-typed date.
+function commitDueDate(input) {
+  clearTimeout(dueTimer);
+  if (input.disabled || !input.isConnected || !input.validity.valid || input.value === input.dataset.saved) return;
+  savePanelField(input);
+}
+
+async function savePanelField(control) {
+  const taskId = state.selectedTaskId;
+  const field = control.dataset.taskField;
+  const picked = control.selectedOptions ? control.selectedOptions[0].textContent : '';
+  let value = control.value || null;
+  let message;
+  let focus = `#${control.id}`;
+  if (field === 'labelIds') {
+    value = [...panel.querySelectorAll('[data-task-field="labelIds"]:checked')].map((el) => el.value);
+    message = 'Labels updated';
+    focus = `[data-task-field="labelIds"][value="${CSS.escape(control.value)}"]`;
+  } else if (field === 'priority') message = value === 'none' ? 'Priority cleared' : `Priority changed to ${picked}`;
+  else if (field === 'dueDate') message = value ? `Due date set to ${formatDue(value)}` : 'Due date cleared';
+  else message = value ? `Group changed to ${picked}` : 'Group cleared';
+
+  // Block other edits while saving so none of them can write back stale values.
+  panel.querySelectorAll('[data-task-field], [data-action="panel-edit"]').forEach((el) => { el.disabled = true; });
   try {
-    await authedApi(`/api/tasks/${taskId}`, { method: 'PATCH', body: { groupId } });
+    await authedApi(`/api/tasks/${taskId}`, { method: 'PATCH', body: { [field]: value } });
     await refreshBoard({ silent: true });
-    showToast(groupId ? `Group changed to ${groupName}` : 'Group cleared');
+    showToast(message);
   } catch (err) {
     if (err.status === 401) return;
-    showToast(err.message || 'Could not change the group');
+    showToast(err.message || 'Could not save the change');
   }
-  if (viewingTask()) {
+  if (state.panelOpen && state.panelMode === 'view' && state.selectedTaskId === taskId) {
     renderPanel();
-    updatePanelFocus('#panel-group-select');
+    updatePanelFocus(focus);
   }
 }
 
@@ -2974,7 +3002,23 @@ panel.addEventListener('submit', (e) => {
 bulkBar.addEventListener('change', syncSelectionUI);
 
 panel.addEventListener('change', (e) => {
-  if (e.target && e.target.id === 'panel-group-select') changeTaskGroup(e.target);
+  const field = e.target?.dataset?.taskField;
+  if (field === 'dueDate') {
+    clearTimeout(dueTimer);
+    dueTimer = setTimeout(() => commitDueDate(e.target), 900);
+  } else if (field) savePanelField(e.target);
+});
+panel.addEventListener('focusout', (e) => {
+  if (e.target?.id !== 'panel-due-input') return;
+  commitDueDate(e.target);
+  // An unfinished or impossible date is never saved, so show the saved one again.
+  if (!e.target.validity.valid) e.target.value = e.target.dataset.saved;
+});
+panel.addEventListener('keydown', (e) => {
+  if (e.target?.id === 'panel-due-input' && e.key === 'Enter') {
+    e.preventDefault();
+    commitDueDate(e.target);
+  }
 });
 
 modalRoot.addEventListener('submit', handleModalSubmit);

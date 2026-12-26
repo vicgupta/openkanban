@@ -30,6 +30,7 @@ Every account's board data lives in its **own SQLite database** — never in sha
 - **Email/password accounts** — sign up, sign in, sign out, 30-day sessions, rate-limited login, CSRF origin checks, security headers. Passwords use `scrypt` on Node and PBKDF2-SHA256 (100,000 iterations) on Workers.
 - **API keys** — create and revoke per-account keys from **API keys** in the sidebar; call the API with `Authorization: Bearer <key>` or `X-API-Key: <key>`.
 - **Editable board** — create spaces/tasks/labels/groups; edit title, Markdown notes, lane, priority, group, due date, reminder, labels; drag cards between lanes on desktop; archive/restore; delete with confirmation; History on every task.
+- **Quick edits in the task panel** — change priority, group, due date, and labels in place; each saves immediately. **Edit** opens the full form.
 - **Bulk group edit** — **Select** in the Board/List toolbar (or `⌘`/`Ctrl`-click a card), pick tasks, choose a group, and **Set group**.
 - **Rename, archive, or delete a space** — the **⋯** button beside a space. Archived spaces are hidden, pause their reminders, and can be restored from **Archived spaces**; deleting is permanent and asks for the space key.
 - **Customizable lanes per space** — **Lanes** button in the board toolbar opens a manager to add, rename, reorder (up/down), change type, and delete lanes; deleting a lane with cards asks for a destination lane and moves every card there (never orphaned). New spaces start with Backlog / To Do / In Progress / Done.
