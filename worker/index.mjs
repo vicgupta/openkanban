@@ -14,7 +14,7 @@ import { ensureSchema } from './db.mjs';
 import {
   BoardError, ensureBoardSchema, readBoard, createProject, createLabel, createGroup,
   createTask, updateTask, archiveTask, deleteTask, createStarterWorkspace, importProjects,
-  createLane, updateLane, deleteLane, processDueReminders,
+  createLane, updateLane, deleteLane, processDueReminders, updateTasksGroup,
 } from '../board.mjs';
 
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
@@ -444,6 +444,8 @@ export class UserBoardV3 extends DurableObject {
         return createTask(this.db, b.projectId, b, b.actor || 'web');
       case 'update-task':
         return updateTask(this.db, b.taskId, b, b.actor || 'web');
+      case 'bulk-update-tasks':
+        return updateTasksGroup(this.db, b.projectId, b, b.actor || 'web');
       case 'archive-task':
         return archiveTask(this.db, b.taskId, Boolean(b.archived), b.actor || 'web');
       case 'delete-task':
@@ -655,6 +657,13 @@ async function handleCreateTask(request, env, projectId) {
   return json(result, 201);
 }
 
+async function handleBulkUpdateTasks(request, env, projectId) {
+  const user = requireUser(request);
+  const body = await readJsonBody(request);
+  const result = await callUserBoard(env, user.id, 'bulk-update-tasks', { ...body, projectId, actor: actorName(user) });
+  return json(result, 200);
+}
+
 async function handleUpdateTask(request, env, taskId) {
   const user = requireUser(request);
   const body = await readJsonBody(request);
@@ -712,6 +721,7 @@ async function handleApi(request, env, url) {
   let match = pathname.match(PROJECT_CHILD_ROUTE);
   if (match) {
     if (match[2] === 'tasks' && method === 'POST') return handleCreateTask(request, env, match[1]);
+    if (match[2] === 'tasks' && method === 'PATCH') return handleBulkUpdateTasks(request, env, match[1]);
     if (match[2] === 'labels' && method === 'POST') return handleCreateLabel(request, env, match[1]);
     if ((match[2] === 'groups' || match[2] === 'modules') && method === 'POST') return handleCreateGroup(request, env, match[1]);
     if (match[2] === 'lanes' && method === 'POST') return handleCreateLane(request, env, match[1]);

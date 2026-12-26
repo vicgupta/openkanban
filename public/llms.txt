@@ -26,6 +26,7 @@ Keys have full read/write access to the owning account's boards, survive logout,
   POST   /api/projects/:id/groups                    {"name","description"?}   (alias: /modules)
   POST   /api/projects/:id/labels                    {"name","color"?}
   POST   /api/projects/:id/tasks                     {"title","notes"?,"laneId"?,"priority"?,"groupId"?,"labelIds"?,"dueDate"?}
+  PATCH  /api/projects/:id/tasks                     {"taskIds":[...],"groupId":id|null}   (bulk group change, all or nothing)
   PATCH  /api/tasks/:id                              any of title, notes, laneId, priority, groupId, labelIds, dueDate
   POST   /api/tasks/:id/archive
   POST   /api/tasks/:id/restore

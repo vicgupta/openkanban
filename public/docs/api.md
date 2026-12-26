@@ -263,6 +263,10 @@ Update only the fields provided (all optional): `title`, `notes`, `laneId`, `pri
 - If nothing actually changes: `200 {"ok":true,"changed":false}`; otherwise history entries are added and `200 {"ok":true,"changed":true}`.
 - Errors: `404 Task not found.`, `400` for invalid values.
 
+#### `PATCH /api/projects/:id/tasks`
+Set or clear the group of many tasks in one space. Body: `{ "taskIds": ["…", "…"], "groupId": "<GROUP_ID>" }` (both required; 1–1000 task IDs; `groupId: null` clears the group). Only the group can be changed in bulk.
+All or nothing: if any task or the group is invalid, nothing changes. `200 {"ok":true,"changed":N}`, where `N` counts tasks whose group actually changed (each gets a `group` history entry). Errors: `404` for an unknown space or any task not in it, `400` for a missing/empty `taskIds`, a missing `groupId`, or a group from another space.
+
 #### `POST /api/tasks/:id/archive` · `POST /api/tasks/:id/restore`
 Body: `{}` or omitted. `200 {"ok":true,"changed":true|false}` (idempotent). Archived tasks stay in `/api/board` with `archivedAt` set and a history entry (`archived` / `restored`).
 

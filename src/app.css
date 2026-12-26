@@ -574,6 +574,41 @@
     box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-accent) 18%, transparent), 0 10px 22px -14px rgba(0, 0, 0, 0.35);
   }
 
+  /* Multi-select ----------------------------------------------------- */
+
+  .select-box {
+    @apply hidden h-4 w-4 shrink-0 place-items-center rounded border border-line-strong bg-surface text-transparent;
+  }
+
+  .select-box .icon {
+    width: 11px;
+    height: 11px;
+    stroke-width: 3;
+  }
+
+  .is-selecting .select-box {
+    display: grid;
+  }
+
+  .is-selected .select-box {
+    color: white;
+    background: var(--color-accent);
+    border-color: var(--color-accent);
+  }
+
+  .dark .is-selected .select-box {
+    color: #011627;
+  }
+
+  .is-selecting .card {
+    cursor: pointer;
+  }
+
+  .card.is-selected {
+    border-color: var(--color-accent);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-accent) 25%, transparent);
+  }
+
   .card-title {
     @apply mt-1.5 block font-display text-[13px] font-semibold leading-snug tracking-[-0.01em] text-ink;
     text-wrap: pretty;

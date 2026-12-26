@@ -61,6 +61,8 @@ export const REMINDER_OPTIONS = ['none', 'due', '1h', '1d'];
 export const REMINDER_LABELS = { none: 'None', due: 'At due time', '1h': '1 hour before', '1d': '1 day before' };
 export const DUE_HOUR_UTC = 9;
 
+export const MAX_BULK_TASKS = 1000;
+
 // Schema for ONE user's SQLite database.
 export const BOARD_SCHEMA = [
   `CREATE TABLE IF NOT EXISTS project (
@@ -729,6 +731,31 @@ export function updateTask(db, taskId, body, actor = 'web') {
       addHistory(db, task.id, actor, now + i, field, oldValue, newValue);
     });
     return { ok: true, changed: true };
+  });
+}
+
+// Set (or clear, with groupId null) the group of many tasks in one space. All or nothing.
+export function updateTasksGroup(db, projectId, body, actor = 'web') {
+  const project = getProjectRow(db, projectId);
+  if (!Array.isArray(body.taskIds) || !body.taskIds.length) throw new BoardError(400, 'Choose at least one task.');
+  const ids = [...new Set(body.taskIds.map(String))];
+  if (ids.length > MAX_BULK_TASKS) throw new BoardError(400, `Choose ${MAX_BULK_TASKS} tasks or fewer at a time.`);
+  if (!Object.hasOwn(body, 'groupId')) throw new BoardError(400, 'Choose a group, or null to clear it.');
+
+  return db.transaction(() => {
+    const group = resolveGroup(db, project.id, body.groupId);
+    const newId = group ? group.id : null;
+    const now = Date.now();
+    let changed = 0;
+    for (const id of ids) {
+      const task = db.get('SELECT t.id, t.module_id, m.name AS group_name FROM task t LEFT JOIN module m ON m.id = t.module_id WHERE t.id = ? AND t.project_id = ?', [id, project.id]);
+      if (!task) throw new BoardError(404, 'One or more tasks were not found in this space.');
+      if ((task.module_id || null) === newId) continue;
+      db.run('UPDATE task SET module_id = ? WHERE id = ?', [newId, task.id]);
+      addHistory(db, task.id, actor, now, 'group', task.group_name || '', group ? group.name : '');
+      changed += 1;
+    }
+    return { ok: true, changed };
   });
 }
 

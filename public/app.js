@@ -58,6 +58,7 @@ const searchInput = $('#search-input');
 const viewEl = $('#view');
 const toolbar = $('#toolbar');
 const newTaskBtn = $('#new-task-btn');
+const bulkBar = $('#bulk-bar');
 
 const state = {
   user: null,
@@ -84,6 +85,10 @@ const state = {
   apiKeys: [],
   newApiKeySecret: '',
   laneDeleteTarget: null,
+  selecting: false,
+  selected: new Set(),
+  selectScope: '',
+  bulkBusy: false,
 };
 
 let pollTimer = null;
@@ -461,6 +466,10 @@ function labelChipHtml(label) {
 
 function groupChipHtml(name) {
   return `<span class="chip chip-group">${icon('groups')}${esc(name)}</span>`;
+}
+
+function selectBoxHtml() {
+  return `<span class="select-box" aria-hidden="true">${icon('check')}</span>`;
 }
 
 function statusPill(project, task) {
@@ -913,7 +922,8 @@ function renderToolbar() {
 
   const seg = (view, label, iconName) => `<button type="button" role="tab" aria-selected="${state.view === view}" class="inline-flex h-6 items-center gap-1 rounded-md px-2 text-[11.5px] font-semibold transition ${state.view === view ? 'bg-surface text-ink shadow-sm' : 'text-muted hover:text-ink'}" data-action="view" data-view="${view}">${icon(iconName, 'h-3.5 w-3.5')}${label}</button>`;
 
-  parts.push(`<div class="ml-auto flex items-center gap-2 pl-1">
+  parts.push(`<div class="ml-auto flex flex-wrap items-center gap-2 pl-1">
+    ${scope.length ? `<button type="button" class="filter-chip" data-action="toggle-select" aria-pressed="${state.selecting}" title="Select several tasks to edit together">${icon('check', 'h-3.5 w-3.5')}Select</button>` : ''}
     <button type="button" class="inline-flex h-7 items-center gap-1 rounded-lg border border-line bg-surface/75 px-2 text-[11.5px] font-semibold text-ink-2 transition hover:border-line-strong hover:bg-surface" data-action="manage-lanes" title="Customize lanes">${icon('board', 'h-3.5 w-3.5')}Lanes</button>
     <span class="whitespace-nowrap text-[11.5px] tabular-nums text-muted" aria-live="polite">${meta}</span>
     <div class="inline-flex rounded-lg bg-segment p-0.5" role="tablist" aria-label="Board view">${seg('board', 'Board', 'board')}${seg('list', 'List', 'list')}</div>
@@ -936,7 +946,7 @@ function cardHtml(task, index) {
   ].join('');
   return `<article class="card animate-card-in${open ? ' is-open' : ''}" role="button" tabindex="0" data-action="open-task" data-task-id="${esc(task.id)}"${draggable ? ' draggable="true"' : ''} style="animation-delay:${Math.min(index, 8) * 30}ms" aria-label="${esc(task.displayId)}: ${esc(task.title)}${task.archivedAt ? ' (archived)' : ''}">
     <span class="flex items-center justify-between gap-1">
-      <span class="task-id">${esc(task.displayId)}</span>
+      <span class="flex items-center gap-1.5">${selectBoxHtml()}<span class="task-id">${esc(task.displayId)}</span></span>
       <span class="flex items-center gap-1">${task.archivedAt ? '<span class="chip chip-archived">Archived</span>' : ''}${prioHtml(task.priority)}</span>
     </span>
     <span class="card-title">${esc(task.title)}</span>
@@ -977,6 +987,7 @@ function listHtml(project, tasks) {
 
   const mobile = tasks.map((t) => `<button type="button" class="flex w-full flex-col rounded-xl border border-line bg-surface p-3 text-left shadow-card transition hover:border-accent/40" data-action="open-task" data-task-id="${esc(t.id)}">
     <span class="flex items-center gap-1.5">
+      ${selectBoxHtml()}
       <span class="task-id">${esc(t.displayId)}</span>
       ${statusPill(project, t)}
       ${t.archivedAt ? '<span class="chip chip-archived">Archived</span>' : ''}
@@ -989,7 +1000,7 @@ function listHtml(project, tasks) {
   const rows = tasks.map((t) => `<tr tabindex="0" data-action="open-task" data-task-id="${esc(t.id)}" class="cursor-pointer transition hover:bg-surface-2 focus-visible:outline-offset-[-2px] ${open(t) ? 'bg-accent/[0.06]' : ''} [&:last-child>td]:border-b-0" aria-label="Open ${esc(t.displayId)}: ${esc(t.title)}">
     <td class="border-b border-row-line px-3 py-2.5 pl-4 align-middle">
       <div class="flex flex-col gap-0.5">
-        <span class="flex items-center gap-1.5 text-[13px] font-semibold leading-snug tracking-[-0.005em] text-ink">${esc(t.title)}${t.archivedAt ? '<span class="chip chip-archived">Archived</span>' : ''}</span>
+        <span class="flex items-center gap-1.5 text-[13px] font-semibold leading-snug tracking-[-0.005em] text-ink">${selectBoxHtml()}${esc(t.title)}${t.archivedAt ? '<span class="chip chip-archived">Archived</span>' : ''}</span>
         <span class="task-id">${esc(t.displayId)}</span>
       </div>
     </td>
@@ -2172,6 +2183,158 @@ function promptDeleteTask() {
 }
 
 /* ------------------------------------------------------------------ */
+/* Multi-select + bulk group edit                                     */
+/* ------------------------------------------------------------------ */
+
+// A selection belongs to one space and one scope (active or archived tasks).
+function selectionScope() {
+  const project = getProject();
+  return project ? `${project.id}:${state.showArchived}` : '';
+}
+
+function startSelecting() {
+  if (!getProject()) return;
+  state.selecting = true;
+  state.selected.clear();
+  state.selectScope = selectionScope();
+  syncSelectionUI();
+}
+
+function stopSelecting() {
+  if (state.bulkBusy) return;
+  state.selecting = false;
+  state.selected.clear();
+  syncSelectionUI();
+}
+
+function toggleSelected(taskId) {
+  if (state.bulkBusy) return;
+  if (state.selected.has(taskId)) state.selected.delete(taskId);
+  else state.selected.add(taskId);
+  syncSelectionUI();
+}
+
+function allVisibleSelected() {
+  const project = getProject();
+  const visible = project ? visibleTasks(project) : [];
+  return visible.length > 0 && visible.every((t) => state.selected.has(t.id));
+}
+
+function toggleSelectAll() {
+  const project = getProject();
+  if (!project || state.bulkBusy) return;
+  if (allVisibleSelected()) state.selected.clear();
+  else visibleTasks(project).forEach((t) => state.selected.add(t.id));
+  syncSelectionUI();
+}
+
+// Click or keyboard activation of a card/row: pick it while selecting, otherwise open it.
+function activateTask(taskId) {
+  if (state.selecting) toggleSelected(taskId);
+  else openTask(taskId);
+}
+
+function bulkBarHtml(project) {
+  const picker = project.groups.length
+    ? `<span class="relative block min-w-0 flex-1 sm:w-[200px] sm:flex-none">
+        <select id="bulk-group" class="field h-8 appearance-none truncate pr-7 text-xs" aria-label="Group for selected tasks">
+          <option value="">Choose group…</option><option value="none">No group</option>
+          ${project.groups.map((m) => `<option value="${esc(m.id)}">${esc(m.name)}</option>`).join('')}
+        </select>
+        <span class="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-muted">${icon('chevron', 'h-3 w-3')}</span>
+      </span>
+      <button type="button" id="bulk-apply" class="btn btn-primary btn-sm" data-action="bulk-apply">Set group</button>`
+    : `<span class="text-xs text-muted">No groups in this space yet.</span>
+      <button type="button" class="btn btn-primary btn-sm" data-action="new-group">${icon('plus')}New group</button>`;
+  return `<span class="flex flex-1 items-center gap-2">
+      <span id="bulk-count" class="text-xs font-semibold tabular-nums text-ink" role="status"></span>
+      <button type="button" id="bulk-all" class="btn btn-subtle btn-sm" data-action="select-all"></button>
+    </span>
+    <span class="flex w-full min-w-0 items-center gap-2 sm:w-auto">${picker}
+      <button type="button" id="bulk-cancel" class="btn btn-ghost btn-sm" data-action="toggle-select">Cancel</button>
+    </span>`;
+}
+
+// Updates selection state in place, so picking cards never resets lane scroll or focus.
+function syncSelectionUI() {
+  const project = getProject();
+  if (state.selecting && ((state.view !== 'board' && state.view !== 'list') || state.selectScope !== selectionScope())) {
+    state.selecting = false;
+    state.selected.clear();
+  }
+  const { selecting } = state;
+  if (selecting) {
+    const existing = new Set(project.tasks.map((t) => t.id));
+    for (const id of [...state.selected]) if (!existing.has(id)) state.selected.delete(id);
+  }
+
+  appRoot.classList.toggle('is-selecting', selecting);
+  viewEl.querySelectorAll('[data-action="open-task"]').forEach((el) => {
+    const on = selecting && state.selected.has(el.dataset.taskId);
+    const attr = el.tagName === 'TR' ? 'aria-selected' : 'aria-pressed';
+    el.classList.toggle('is-selected', on);
+    if (selecting) el.setAttribute(attr, String(on));
+    else el.removeAttribute(attr);
+  });
+  toolbar.querySelector('[data-action="toggle-select"]')?.setAttribute('aria-pressed', String(selecting));
+
+  bulkBar.classList.toggle('hidden', !selecting);
+  bulkBar.classList.toggle('flex', selecting);
+  if (!selecting) {
+    bulkBar.innerHTML = '';
+    bulkBar.dataset.groups = '';
+    return;
+  }
+  // Rebuild only when the groups change, keeping the current choice.
+  const groupsKey = JSON.stringify([project.id, project.groups]);
+  if (bulkBar.dataset.groups !== groupsKey) {
+    const previous = $('#bulk-group')?.value || '';
+    bulkBar.innerHTML = bulkBarHtml(project);
+    bulkBar.dataset.groups = groupsKey;
+    const rebuilt = $('#bulk-group');
+    if (rebuilt && (previous === 'none' || project.groups.some((m) => m.id === previous))) rebuilt.value = previous;
+  }
+  const count = state.selected.size;
+  const visibleIds = new Set(visibleTasks(project).map((t) => t.id));
+  const hidden = [...state.selected].filter((id) => !visibleIds.has(id)).length;
+  const countText = `${count} selected${hidden ? ` (${hidden} hidden by filters)` : ''}`;
+  if ($('#bulk-count').textContent !== countText) $('#bulk-count').textContent = countText;
+  $('#bulk-all').textContent = allVisibleSelected() ? 'Clear' : 'Select all';
+  $('#bulk-all').disabled = state.bulkBusy;
+  $('#bulk-cancel').disabled = state.bulkBusy;
+  const select = $('#bulk-group');
+  if (select) {
+    select.disabled = state.bulkBusy;
+    $('#bulk-apply').disabled = state.bulkBusy || !count || !select.value;
+    $('#bulk-apply').textContent = state.bulkBusy ? 'Saving…' : 'Set group';
+  }
+}
+
+async function applyBulkGroup() {
+  const project = getProject();
+  const select = $('#bulk-group');
+  const taskIds = [...state.selected];
+  if (!project || !select || !select.value || !taskIds.length || state.bulkBusy) return;
+  const groupId = select.value === 'none' ? null : select.value;
+  const groupName = select.selectedOptions[0].textContent;
+  state.bulkBusy = true;
+  syncSelectionUI();
+  try {
+    await authedApi(`/api/projects/${project.id}/tasks`, { method: 'PATCH', body: { taskIds, groupId } });
+    await refreshBoard({ silent: true });
+    state.bulkBusy = false;
+    stopSelecting();
+    const what = `${taskIds.length} ${plural(taskIds.length, 'task')}`;
+    showToast(groupId ? `${what} set to ${groupName}` : `Group cleared on ${what}`);
+    toolbar.querySelector('[data-action="toggle-select"]')?.focus({ preventScroll: true });
+  } catch (err) {
+    state.bulkBusy = false;
+    syncSelectionUI();
+    if (err.status !== 401) showToast(err.message || 'Could not change the group');
+  }
+}
+
+/* ------------------------------------------------------------------ */
 /* URL + location                                                     */
 /* ------------------------------------------------------------------ */
 
@@ -2287,6 +2450,7 @@ function renderAll() {
   renderToolbar();
   renderView();
   if (state.panelMode === 'view') renderPanel();
+  syncSelectionUI();
   updateSyncUI();
 }
 
@@ -2566,7 +2730,18 @@ document.addEventListener('click', (e) => {
       selectProject(el.dataset.projectId);
       break;
     case 'open-task':
-      openTask(el.dataset.taskId);
+      if ((e.metaKey || e.ctrlKey) && !state.selecting && (state.view === 'board' || state.view === 'list')) startSelecting();
+      activateTask(el.dataset.taskId);
+      break;
+    case 'toggle-select':
+      if (state.selecting) stopSelecting();
+      else startSelecting();
+      break;
+    case 'select-all':
+      toggleSelectAll();
+      break;
+    case 'bulk-apply':
+      applyBulkGroup();
       break;
     case 'close-panel':
       closePanel();
@@ -2657,6 +2832,8 @@ panel.addEventListener('submit', (e) => {
   }
 });
 
+bulkBar.addEventListener('change', syncSelectionUI);
+
 panel.addEventListener('change', (e) => {
   if (e.target && e.target.id === 'panel-group-select') changeTaskGroup(e.target);
 });
@@ -2693,6 +2870,7 @@ searchInput.addEventListener('input', () => {
   state.query = searchInput.value;
   renderToolbar();
   renderView();
+  syncSelectionUI();
   syncUrl();
 });
 
@@ -2732,18 +2910,24 @@ document.addEventListener('keydown', (e) => {
       closeSidebar();
     } else if (document.activeElement === searchInput) {
       searchInput.blur();
+    } else if (state.selecting) {
+      stopSelecting();
     }
     return;
   }
   if ((e.key === 'Enter' || e.key === ' ') && target && target.matches('.card[data-action="open-task"], tr[data-action="open-task"]')) {
     e.preventDefault();
-    openTask(target.dataset.taskId);
+    activateTask(target.dataset.taskId);
   }
 });
 
 /* Drag and drop between lanes (desktop pointer devices) */
 viewEl.addEventListener('dragstart', (e) => {
   const card = e.target.closest?.('.card');
+  if (card && state.selecting) {
+    e.preventDefault();
+    return;
+  }
   if (!card || state.showArchived || card.getAttribute('draggable') !== 'true') return;
   state.draggingId = card.dataset.taskId;
   e.dataTransfer.effectAllowed = 'move';

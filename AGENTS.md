@@ -139,6 +139,7 @@ Both `server.mjs` and `worker/index.mjs` must implement identical behaviour:
 - The **Lanes** modal (toolbar → Lanes) edits lanes live: rename on blur/Enter, type select, up/down reorder, add form, delete with destination confirmation. `refreshBoard()` is a promise queue (`refreshChain`) so mutation handlers always await a fetch that started after their write — keep it that way.
   `modal-form` submits via `handleModalSubmit`; `api-key-form` submits via `handleApiKeyFormSubmit`.
   `#modal-root` supports `data-action` buttons; backdrop click / Esc closes and clears `newApiKeySecret`.
+- Multi-select (Board/List): `state.selecting` / `state.selected`; `syncSelectionUI()` updates cards and `#bulk-bar` in place (no re-render) and drops the selection when the space, archived scope, or view changes. Saves through `PATCH /api/projects/:id/tasks` (`updateTasksGroup`, DO op `bulk-update-tasks`).
 - Drag-and-drop between lanes uses native HTML5 DnD on `.card[draggable]` → `PATCH {laneId}`.
 
 ## Testing checklist

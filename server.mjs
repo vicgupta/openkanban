@@ -19,7 +19,7 @@ import { openAuthDatabase, adaptSqlite, openUserDatabase, userDbPath } from './d
 import {
   BoardError, readBoard, createProject, createLabel, createGroup, createTask, updateTask,
   archiveTask, deleteTask, createStarterWorkspace, importProjects, createLane, updateLane,
-  deleteLane, processDueReminders,
+  deleteLane, processDueReminders, updateTasksGroup,
 } from './board.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -545,6 +545,13 @@ async function handleCreateTask(req, res) {
   sendJson(res, 201, result);
 }
 
+async function handleBulkUpdateTasks(req, res) {
+  const user = requireUser(req);
+  const body = await readJsonBody(req);
+  const result = withUserDb(user.id, (userDb) => updateTasksGroup(userDb, req.params.id, body, actorName(user)));
+  sendJson(res, 200, result);
+}
+
 async function handleUpdateTask(req, res) {
   const user = requireUser(req);
   const body = await readJsonBody(req);
@@ -686,6 +693,10 @@ async function handleApi(req, res, url) {
     req.params = { id: match[1] };
     if (match[2] === 'tasks' && method === 'POST') {
       await handleCreateTask(req, res);
+      return;
+    }
+    if (match[2] === 'tasks' && method === 'PATCH') {
+      await handleBulkUpdateTasks(req, res);
       return;
     }
     if (match[2] === 'labels' && method === 'POST') {
