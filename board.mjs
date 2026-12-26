@@ -437,6 +437,15 @@ export function createProject(db, input) {
   return db.transaction(() => insertProject(db, { name, color, icon: input.icon }));
 }
 
+// Renames a space. The key never changes, so task IDs and links stay valid.
+export function updateProject(db, projectId, input) {
+  const project = getProjectRow(db, projectId);
+  const name = cleanName(input.name, { required: true, max: 80, label: 'Space name' });
+  const changed = name !== project.name;
+  if (changed) db.run('UPDATE project SET name = ? WHERE id = ?', [name, project.id]);
+  return { ok: true, changed, project: { id: project.id, key: project.key, name } };
+}
+
 // Archiving hides a space and pauses its reminders. Restoring cancels reminders whose time
 // passed meanwhile, so nobody gets a burst of stale emails; future ones still fire.
 export function archiveProject(db, projectId, archived) {

@@ -20,7 +20,7 @@ import {
   BoardError, readBoard, createProject, createLabel, createGroup, createTask, updateTask,
   archiveTask, deleteTask, createStarterWorkspace, importProjects, createLane, updateLane,
   deleteLane, processDueReminders, updateTasksGroup,
-  archiveProject, deleteProject,
+  archiveProject, deleteProject, updateProject,
 } from './board.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -499,6 +499,12 @@ async function handleCreateProject(req, res) {
   sendJson(res, 201, { project });
 }
 
+async function handleUpdateProject(req, res) {
+  const user = requireUser(req);
+  const body = await readJsonBody(req);
+  sendJson(res, 200, withUserDb(user.id, (userDb) => updateProject(userDb, req.params.id, body)));
+}
+
 function handleArchiveProject(req, res, archived) {
   const user = requireUser(req);
   sendJson(res, 200, withUserDb(user.id, (userDb) => archiveProject(userDb, req.params.id, archived)));
@@ -728,6 +734,10 @@ async function handleApi(req, res, url) {
   const projectMatch = pathname.match(PROJECT_ROUTE);
   if (projectMatch) {
     req.params = { id: projectMatch[1] };
+    if (!projectMatch[2] && method === 'PATCH') {
+      await handleUpdateProject(req, res);
+      return;
+    }
     if (!projectMatch[2] && method === 'DELETE') {
       handleDeleteProject(req, res);
       return;

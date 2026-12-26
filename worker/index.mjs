@@ -15,7 +15,7 @@ import {
   BoardError, ensureBoardSchema, readBoard, createProject, createLabel, createGroup,
   createTask, updateTask, archiveTask, deleteTask, createStarterWorkspace, importProjects,
   createLane, updateLane, deleteLane, processDueReminders, updateTasksGroup,
-  archiveProject, deleteProject,
+  archiveProject, deleteProject, updateProject,
 } from '../board.mjs';
 
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
@@ -437,6 +437,8 @@ export class UserBoardV3 extends DurableObject {
         return readBoard(this.db);
       case 'create-project':
         return { project: createProject(this.db, b) };
+      case 'update-project':
+        return updateProject(this.db, b.projectId, b);
       case 'archive-project':
         return archiveProject(this.db, b.projectId, Boolean(b.archived));
       case 'delete-project':
@@ -615,6 +617,12 @@ async function handleCreateProject(request, env) {
   return json(result, 201);
 }
 
+async function handleUpdateProject(request, env, projectId) {
+  const user = requireUser(request);
+  const body = await readJsonBody(request);
+  return json(await callUserBoard(env, user.id, 'update-project', { ...body, projectId }), 200);
+}
+
 async function handleArchiveProject(request, env, projectId, archived) {
   const user = requireUser(request);
   return json(await callUserBoard(env, user.id, 'archive-project', { projectId, archived }), 200);
@@ -745,6 +753,7 @@ async function handleApi(request, env, url) {
 
   const projectMatch = pathname.match(PROJECT_ROUTE);
   if (projectMatch) {
+    if (!projectMatch[2] && method === 'PATCH') return handleUpdateProject(request, env, projectMatch[1]);
     if (!projectMatch[2] && method === 'DELETE') return handleDeleteProject(request, env, projectMatch[1]);
     if (projectMatch[2] && method === 'POST') return handleArchiveProject(request, env, projectMatch[1], projectMatch[2] === 'archive');
   }

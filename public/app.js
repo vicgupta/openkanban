@@ -795,7 +795,7 @@ function renderSidebar() {
           <span class="mt-0.5 block truncate font-mono text-[10px] text-sidebar-muted">${esc(p.key)} &middot; ${count} ${plural(count, 'task')}</span>
         </span>
       </button>
-      <button type="button" class="icon-btn icon-btn-dark absolute right-1 top-1/2 h-7 w-7 -translate-y-1/2" data-action="space-options" data-project-id="${esc(p.id)}" aria-label="Options for ${esc(p.name)}" title="Archive or delete space">${icon('more')}</button></div>`;
+      <button type="button" class="icon-btn icon-btn-dark absolute right-1 top-1/2 h-7 w-7 -translate-y-1/2" data-action="space-options" data-project-id="${esc(p.id)}" aria-label="Options for ${esc(p.name)}" title="Rename, archive, or delete space">${icon('more')}</button></div>`;
     }).join('');
   }
   const archivedSpaces = state.data ? state.data.archivedProjects.length : 0;
@@ -1990,7 +1990,15 @@ function renderModal() {
           <button type="button" class="icon-btn btn-danger-ghost" data-space-action data-action="space-delete" data-project-id="${esc(p.id)}" aria-label="Delete ${esc(p.name)}" title="Delete permanently">${icon('trash')}</button>
         </li>`).join('') || '<li class="py-4 text-center text-xs text-muted">No archived spaces.</li>'}</ul>`
       : `<div class="flex flex-col gap-3">
-          <div><p class="mb-2 text-xs leading-relaxed text-muted">Archiving hides this space and pauses its reminders. Nothing is lost, and you can restore it anytime.</p>
+          <form id="modal-form" data-modal-type="rename-space" novalidate>
+            <label class="field-label" for="modal-name">Space name</label>
+            <div class="flex items-center gap-2">
+              <input id="modal-name" name="name" type="text" class="field min-w-0 flex-1" maxlength="80" value="${esc(space.name)}" autocomplete="off" required>
+              <button type="submit" id="modal-submit" class="btn btn-primary">Rename</button>
+            </div>
+            <p class="mt-1.5 text-[11px] text-muted">Task IDs keep the prefix ${esc(space.key)}.</p>
+          </form>
+          <div class="border-t border-line pt-3"><p class="mb-2 text-xs leading-relaxed text-muted">Archiving hides this space and pauses its reminders. Nothing is lost, and you can restore it anytime.</p>
           <button type="button" class="btn btn-ghost btn-sm w-full" data-space-action data-action="space-archive" data-project-id="${esc(space.id)}">${icon('archive')}Archive space</button></div>
           <div class="border-t border-line pt-3"><p class="mb-2 text-xs leading-relaxed text-muted">Deleting removes the space and everything in it for good.</p>
           <button type="button" class="btn btn-danger btn-sm w-full" data-space-action data-action="space-delete" data-project-id="${esc(space.id)}">${icon('trash')}Delete space…</button></div>
@@ -2090,7 +2098,7 @@ async function handleModalSubmit(event) {
 
   if (submit) {
     submit.disabled = true;
-    submit.textContent = type.startsWith('delete-') ? 'Deleting…' : 'Creating…';
+    submit.textContent = type.startsWith('delete-') ? 'Deleting…' : type === 'rename-space' ? 'Saving…' : 'Creating…';
   }
 
   try {
@@ -2140,6 +2148,15 @@ async function handleModalSubmit(event) {
       syncPanelClasses();
       syncUrl();
       showToast('Task deleted');
+    } else if (type === 'rename-space') {
+      const space = findSpace(state.modal.projectId);
+      if (!space) throw new Error('This space no longer exists.');
+      const name = String(fd.get('name') || '').trim();
+      if (!name) throw new Error('Enter a name for the space.');
+      const res = await authedApi(`/api/projects/${space.id}`, { method: 'PATCH', body: { name } });
+      closeModal();
+      await refreshBoard({ silent: true });
+      if (res.changed) showToast(`Space renamed to “${res.project.name}”`);
     } else if (type === 'delete-space') {
       const space = findSpace(state.modal.projectId);
       if (!space) throw new Error('This space no longer exists.');

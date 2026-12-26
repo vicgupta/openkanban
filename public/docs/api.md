@@ -232,6 +232,9 @@ Create a space. Body: `{ "name": "Client Work", "color": "teal" }` (`name` requi
 `201 {"project":{"id":"…","key":"CW","name":"Client Work","color":"teal","themeColors":"#0d9488","icon":"folder","createdAt":…}}`.
 The response has no lanes — call `GET /api/board` to get them (`project.lanes`).
 
+#### `PATCH /api/projects/:id`
+Rename a space. Body: `{ "name": "New name" }` (required, 1–80 chars; no other field can be changed). `200 {"ok":true,"changed":true|false,"project":{"id":"…","key":"CW","name":"New name"}}`. The `key` never changes, so task `displayId`s and links stay valid. Errors: `404 Space not found.`, `400` for an invalid name.
+
 #### `POST /api/projects/:id/archive` · `POST /api/projects/:id/restore`
 Archive or restore a space. Body: `{}` or omitted. `200 {"ok":true,"changed":true|false}` (idempotent). `404 Space not found.`
 - An archived space is hidden in the app and sends no reminders. Its tasks are untouched and it keeps its `key`.
@@ -311,7 +314,7 @@ Permanently deletes the task, its labels links and its history. `200 {"ok":true}
   - `APP_BASE_URL` sets the link host in emails.
 
 #### Not available via the API (as of this version)
-- Rename a space, or rename/delete a group or label (spaces can be created/archived/restored/deleted; groups/labels can only be created; lanes can be added/renamed/reordered/deleted; tasks can be assigned). Groups/labels cannot be edited or deleted through the API yet.
+- Rename/delete a group or label, or change a space's color or key (spaces can be created/renamed/archived/restored/deleted; groups/labels can only be created; lanes can be added/renamed/reordered/deleted; tasks can be assigned). Groups/labels cannot be edited or deleted through the API yet.
 - Edit a user's name/email/password or delete an account.
 - Pagination or filtered board queries — fetch `/api/board` and filter client-side.
 
@@ -440,7 +443,7 @@ await r.json();
 - **Archived tasks** remain in `/api/board`; filter with `t.archivedAt == null` for active work. Archive is reversible (`restore`); `DELETE` is permanent.
 - **Clearing fields**: `{ "groupId": null }`, `{ "dueDate": null }`, `{ "labelIds": [] }`, `{ "reminder": "none" }`.
 - **Duplicate names**: labels and groups are unique per space (case-insensitive) → create once, then reuse the returned ID; `409` means it already exists.
-- **Don't invent endpoints** for renaming spaces or renaming/deleting groups or labels — they don't exist yet. Spaces can be created, archived, restored, and deleted; groups/labels can only be created; lanes have full add/rename/reorder/delete endpoints; tasks can be created, updated, archived, restored, deleted.
+- **Don't invent endpoints** for renaming/deleting groups or labels — they don't exist yet. Spaces can be created, renamed, archived, restored, and deleted; groups/labels can only be created; lanes have full add/rename/reorder/delete endpoints; tasks can be created, updated, archived, restored, deleted.
 - **Rate limits**: don't hammer login/signup; reuse a valid key/session. API keys are not rate-limited currently, but be reasonable (poll `/api/board` at ≥5 s intervals).
 - **Secrets**: an API key is a bearer credential. Keep it out of logs, prompts, and commits; revoke compromised keys with `DELETE /api/keys/:id`.
 - **API key vs session**: use API keys for automation; use the cookie session only to create/list/revoke keys.

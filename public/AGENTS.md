@@ -171,5 +171,5 @@ T=$(mktemp -d); DATABASE_PATH="$T/app.sqlite" USERS_DIR="$T/users" PORT=4190 nod
 - Publish: `npm run docs:sync` copies it to `public/docs/api.md`; `public/llms.txt` is the short entry point.
   Both are served by the Worker/Node as static assets. No worker code change is needed to publish docs (assets upload
   on deploy), but run `npm run deploy:cf` after syncing so the live site gets the new files.
-- Keep the "Not available via the API" list accurate — today there is no endpoint to rename spaces,
+- Keep the "Not available via the API" list accurate — today there is no endpoint to
   rename/delete groups or labels, edit the account, or paginate/filter the board.
