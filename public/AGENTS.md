@@ -82,7 +82,7 @@ Dockerfile, .dockerignore     Node production image (volume at /data)
      `migrations/` and apply it remotely (`wrangler d1 execute … --file=… --yes`).
    - Durable Object SQLite: `BOARD_SCHEMA` in `board.mjs` runs in the DO constructor (`CREATE TABLE IF NOT EXISTS`);
      no separate migration is needed for additive changes.
-4. **Existing per-user databases migrate automatically** via additive `ALTER TABLE ... ADD COLUMN` steps in `ensureBoardSchema` (`board.mjs`) — reminder columns (`reminder`, `reminder_sent_key`, `reminder_sent_at`) were added this way for Node files and live Durable Objects. Never rename SQL identifiers (`module`/`module_id`, `reminder_*`) without a real migration.
+4. **Existing per-user databases migrate automatically** via additive `ALTER TABLE ... ADD COLUMN` steps in `ensureBoardSchema` (`board.mjs`) — reminder columns (`reminder`, `reminder_sent_key`, `reminder_sent_at`) and `project.archived_at` were added this way for Node files and live Durable Objects. Never rename SQL identifiers (`module`/`module_id`, `reminder_*`) without a real migration.
 5. **Durable Object migrations are append-only.** `wrangler.toml` lists `v1`…`v5`; never remove/reorder tags.
    Deleting a DO class wipes every instance and its SQLite data — only do that when explicitly asked to erase cloud
    data. Cloudflare requires removing the binding (an intermediate deploy) before `deleted_classes` can be applied.
@@ -135,7 +135,8 @@ Both `server.mjs` and `worker/index.mjs` must implement identical behaviour:
   (`applyAccent`, `refreshDynamicColors`); elements with inline colors carry `data-label-color` / `data-project-color`
   so `toggleTheme()` can refresh them in place without re-rendering (preserving unsaved form input).
   Dark mode maps spaces/labels to Night Owl accents (`NIGHT_OWL_ACCENTS` / `NIGHT_OWL_DAY_HEX` in `app.js`).
-- Modals: `openModal({type})` types `new-space`, `new-label`, `new-group`, `delete-task`, `api-keys`, `lanes`.
+- Modals: `openModal({type})` types `new-space`, `new-label`, `new-group`, `delete-task`, `api-keys`, `lanes`, `space-options`, `archived-spaces`, `delete-space`.
+- Archived spaces: `/api/board` returns them in `projects` with `archivedAt`; `normalizeBoard()` splits them into `state.data.projects` (active) and `state.data.archivedProjects`.
 - The **Lanes** modal (toolbar → Lanes) edits lanes live: rename on blur/Enter, type select, up/down reorder, add form, delete with destination confirmation. `refreshBoard()` is a promise queue (`refreshChain`) so mutation handlers always await a fetch that started after their write — keep it that way.
   `modal-form` submits via `handleModalSubmit`; `api-key-form` submits via `handleApiKeyFormSubmit`.
   `#modal-root` supports `data-action` buttons; backdrop click / Esc closes and clears `newApiKeySecret`.
@@ -170,5 +171,5 @@ T=$(mktemp -d); DATABASE_PATH="$T/app.sqlite" USERS_DIR="$T/users" PORT=4190 nod
 - Publish: `npm run docs:sync` copies it to `public/docs/api.md`; `public/llms.txt` is the short entry point.
   Both are served by the Worker/Node as static assets. No worker code change is needed to publish docs (assets upload
   on deploy), but run `npm run deploy:cf` after syncing so the live site gets the new files.
-- Keep the "Not available via the API" list accurate — today there is no endpoint to rename/delete spaces, lanes,
-  groups, or labels, edit the account, or paginate/filter the board.
+- Keep the "Not available via the API" list accurate — today there is no endpoint to rename spaces,
+  rename/delete groups or labels, edit the account, or paginate/filter the board.

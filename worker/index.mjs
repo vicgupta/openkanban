@@ -15,6 +15,7 @@ import {
   BoardError, ensureBoardSchema, readBoard, createProject, createLabel, createGroup,
   createTask, updateTask, archiveTask, deleteTask, createStarterWorkspace, importProjects,
   createLane, updateLane, deleteLane, processDueReminders, updateTasksGroup,
+  archiveProject, deleteProject,
 } from '../board.mjs';
 
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
@@ -436,6 +437,10 @@ export class UserBoardV3 extends DurableObject {
         return readBoard(this.db);
       case 'create-project':
         return { project: createProject(this.db, b) };
+      case 'archive-project':
+        return archiveProject(this.db, b.projectId, Boolean(b.archived));
+      case 'delete-project':
+        return deleteProject(this.db, b.projectId);
       case 'create-label':
         return { label: createLabel(this.db, b.projectId, b) };
       case 'create-group':
@@ -610,6 +615,16 @@ async function handleCreateProject(request, env) {
   return json(result, 201);
 }
 
+async function handleArchiveProject(request, env, projectId, archived) {
+  const user = requireUser(request);
+  return json(await callUserBoard(env, user.id, 'archive-project', { projectId, archived }), 200);
+}
+
+async function handleDeleteProject(request, env, projectId) {
+  const user = requireUser(request);
+  return json(await callUserBoard(env, user.id, 'delete-project', { projectId }), 200);
+}
+
 async function handleCreateLabel(request, env, projectId) {
   const user = requireUser(request);
   const body = await readJsonBody(request);
@@ -689,6 +704,7 @@ async function handleDeleteTask(request, env, taskId) {
 
 const TASK_ROUTE = /^\/api\/tasks\/([^/]+)(?:\/(archive|restore))?$/;
 const PROJECT_CHILD_ROUTE = /^\/api\/projects\/([^/]+)\/(tasks|labels|groups|modules|lanes)$/;
+const PROJECT_ROUTE = /^\/api\/projects\/([^/]+)(?:\/(archive|restore))?$/;
 const API_KEY_ROUTE = /^\/api\/keys\/([^/]+)$/;
 const LANE_ROUTE = /^\/api\/lanes\/([^/]+)$/;
 
@@ -725,6 +741,12 @@ async function handleApi(request, env, url) {
     if (match[2] === 'labels' && method === 'POST') return handleCreateLabel(request, env, match[1]);
     if ((match[2] === 'groups' || match[2] === 'modules') && method === 'POST') return handleCreateGroup(request, env, match[1]);
     if (match[2] === 'lanes' && method === 'POST') return handleCreateLane(request, env, match[1]);
+  }
+
+  const projectMatch = pathname.match(PROJECT_ROUTE);
+  if (projectMatch) {
+    if (!projectMatch[2] && method === 'DELETE') return handleDeleteProject(request, env, projectMatch[1]);
+    if (projectMatch[2] && method === 'POST') return handleArchiveProject(request, env, projectMatch[1], projectMatch[2] === 'archive');
   }
 
   const laneMatch = pathname.match(LANE_ROUTE);

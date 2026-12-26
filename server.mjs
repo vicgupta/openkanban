@@ -20,6 +20,7 @@ import {
   BoardError, readBoard, createProject, createLabel, createGroup, createTask, updateTask,
   archiveTask, deleteTask, createStarterWorkspace, importProjects, createLane, updateLane,
   deleteLane, processDueReminders, updateTasksGroup,
+  archiveProject, deleteProject,
 } from './board.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -498,6 +499,16 @@ async function handleCreateProject(req, res) {
   sendJson(res, 201, { project });
 }
 
+function handleArchiveProject(req, res, archived) {
+  const user = requireUser(req);
+  sendJson(res, 200, withUserDb(user.id, (userDb) => archiveProject(userDb, req.params.id, archived)));
+}
+
+function handleDeleteProject(req, res) {
+  const user = requireUser(req);
+  sendJson(res, 200, withUserDb(user.id, (userDb) => deleteProject(userDb, req.params.id)));
+}
+
 async function handleCreateLabel(req, res) {
   const user = requireUser(req);
   const body = await readJsonBody(req);
@@ -635,6 +646,7 @@ const CSP = [
 
 const TASK_ROUTE = /^\/api\/tasks\/([^/]+)(?:\/(archive|restore))?$/;
 const PROJECT_CHILD_ROUTE = /^\/api\/projects\/([^/]+)\/(tasks|labels|groups|modules|lanes)$/;
+const PROJECT_ROUTE = /^\/api\/projects\/([^/]+)(?:\/(archive|restore))?$/;
 const API_KEY_ROUTE = /^\/api\/keys\/([^/]+)$/;
 const LANE_ROUTE = /^\/api\/lanes\/([^/]+)$/;
 
@@ -709,6 +721,19 @@ async function handleApi(req, res, url) {
     }
     if (match[2] === 'lanes' && method === 'POST') {
       await handleCreateLane(req, res);
+      return;
+    }
+  }
+
+  const projectMatch = pathname.match(PROJECT_ROUTE);
+  if (projectMatch) {
+    req.params = { id: projectMatch[1] };
+    if (!projectMatch[2] && method === 'DELETE') {
+      handleDeleteProject(req, res);
+      return;
+    }
+    if (projectMatch[2] && method === 'POST') {
+      handleArchiveProject(req, res, projectMatch[2] === 'archive');
       return;
     }
   }

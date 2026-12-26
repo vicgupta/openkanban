@@ -782,21 +782,25 @@ function renderSidebar() {
   if (!state.data) {
     sw += `<div class="space-y-1.5 px-1 py-1"><div class="sk h-8 w-full opacity-20"></div><div class="sk h-8 w-full opacity-10"></div></div>`;
   } else if (!projects.length) {
-    sw += `<p class="px-1.5 py-2 text-[11px] leading-relaxed text-sidebar-muted">No spaces yet. Create one to get started.</p>`;
+    sw += `<p class="px-1.5 py-2 text-[11px] leading-relaxed text-sidebar-muted">${state.data.archivedProjects.length ? 'No active spaces.' : 'No spaces yet. Create one to get started.'}</p>`;
   } else {
     sw += projects.map((p) => {
       const active = p.id === state.projectId;
       const tile = p.icon === 'folder' ? icon('folder', 'h-4 w-4') : esc((Array.from(String(p.name || '?'))[0] || '?').toUpperCase());
       const count = activeTasks(p).length;
-      return `<button type="button" class="project-btn${active ? ' is-active' : ''}" data-action="project" data-project-id="${esc(p.id)}" aria-pressed="${active}" data-project-color="${esc(p.color)}" data-project-theme="${esc(p.themeColors || '')}" style="--pc:${projectAccent(p)}" title="${esc(p.name)}">
+      return `<div class="relative"><button type="button" class="project-btn pr-9${active ? ' is-active' : ''}" data-action="project" data-project-id="${esc(p.id)}" aria-pressed="${active}" data-project-color="${esc(p.color)}" data-project-theme="${esc(p.themeColors || '')}" style="--pc:${projectAccent(p)}" title="${esc(p.name)}">
         <span class="project-tile">${tile}</span>
         <span class="min-w-0 flex-1">
           <span class="block truncate text-[13px] font-semibold leading-tight">${esc(p.name)}</span>
           <span class="mt-0.5 block truncate font-mono text-[10px] text-sidebar-muted">${esc(p.key)} &middot; ${count} ${plural(count, 'task')}</span>
         </span>
-        ${active ? icon('check', 'h-3.5 w-3.5 text-white/70') : ''}
-      </button>`;
+      </button>
+      <button type="button" class="icon-btn icon-btn-dark absolute right-1 top-1/2 h-7 w-7 -translate-y-1/2" data-action="space-options" data-project-id="${esc(p.id)}" aria-label="Options for ${esc(p.name)}" title="Archive or delete space">${icon('more')}</button></div>`;
     }).join('');
+  }
+  const archivedSpaces = state.data ? state.data.archivedProjects.length : 0;
+  if (archivedSpaces) {
+    sw += `<button type="button" class="mt-0.5 flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[11.5px] font-medium text-sidebar-muted transition hover:bg-white/[0.06] hover:text-white" data-action="archived-spaces">${icon('archive', 'h-3.5 w-3.5')}<span class="flex-1">Archived spaces</span><span class="nav-count">${archivedSpaces}</span></button>`;
   }
   $('#project-switcher').innerHTML = sw;
 
@@ -1135,7 +1139,14 @@ function renderView() {
   const project = getProject();
   if (!project) {
     viewEl.className = 'min-h-0 flex-1 overflow-y-auto px-3 pb-4 pt-3 sm:px-4';
-    viewEl.innerHTML = emptyHtml({
+    viewEl.innerHTML = state.data.archivedProjects.length ? emptyHtml({
+      iconName: 'archive',
+      title: 'No active spaces',
+      text: 'All your spaces are archived. Restore one, or create a new space from the sidebar.',
+      action: 'archived-spaces',
+      actionLabel: 'Archived spaces',
+      actionIcon: 'archive',
+    }) : emptyHtml({
       iconName: 'empty',
       title: 'No spaces yet',
       text: 'Create your first space to start organizing work. Each space gets its own board, lanes, labels, and accent color.',
@@ -1663,6 +1674,37 @@ function modalError(message) {
   }
 }
 
+/* Space archive / delete ------------------------------------------- */
+
+function findSpace(projectId) {
+  if (!state.data) return null;
+  return [...state.data.projects, ...state.data.archivedProjects].find((p) => p.id === projectId) || null;
+}
+
+function openSpaceModal(type, projectId) {
+  closeSidebar();
+  openModal({ type, projectId });
+}
+
+async function setSpaceArchived(projectId, archived) {
+  const space = findSpace(projectId);
+  if (!space) return;
+  const buttons = modalRoot.querySelectorAll('[data-space-action]');
+  modalError('');
+  buttons.forEach((b) => { b.disabled = true; });
+  try {
+    await authedApi(`/api/projects/${projectId}/${archived ? 'archive' : 'restore'}`, { method: 'POST', body: {} });
+    closeModal();
+    await refreshBoard({ silent: true });
+    if (!archived && findSpace(projectId)) selectProject(projectId);
+    showToast(`Space “${space.name}” ${archived ? 'archived' : 'restored'}`);
+  } catch (err) {
+    if (err.status === 401) return;
+    buttons.forEach((b) => { b.disabled = false; });
+    modalError(err.message || 'Could not update the space.');
+  }
+}
+
 function openLanesModal() {
   if (!getProject()) return;
   closeSidebar();
@@ -1934,6 +1976,39 @@ function renderModal() {
       </div>`;
     return;
   }
+  if (modal.type === 'space-options' || modal.type === 'archived-spaces') {
+    const listing = modal.type === 'archived-spaces';
+    const space = listing ? null : findSpace(modal.projectId);
+    if (!listing && !space) {
+      closeModal();
+      return;
+    }
+    const body = listing
+      ? `<ul class="flex max-h-[50dvh] flex-col overflow-y-auto">${state.data.archivedProjects.map((p) => `<li class="flex items-center gap-1.5 border-b border-row-line py-2 last:border-b-0">
+          <span class="min-w-0 flex-1"><span class="block truncate text-[13px] font-semibold text-ink">${esc(p.name)}</span><span class="block truncate text-[10.5px] text-muted">${esc(p.key)} &middot; ${p.tasks.length} ${plural(p.tasks.length, 'task')} &middot; Archived ${esc(formatDate(p.archivedAt))}</span></span>
+          <button type="button" class="btn btn-ghost btn-sm" data-space-action data-action="space-restore" data-project-id="${esc(p.id)}" aria-label="Restore ${esc(p.name)}">${icon('restore')}Restore</button>
+          <button type="button" class="icon-btn btn-danger-ghost" data-space-action data-action="space-delete" data-project-id="${esc(p.id)}" aria-label="Delete ${esc(p.name)}" title="Delete permanently">${icon('trash')}</button>
+        </li>`).join('') || '<li class="py-4 text-center text-xs text-muted">No archived spaces.</li>'}</ul>`
+      : `<div class="flex flex-col gap-3">
+          <div><p class="mb-2 text-xs leading-relaxed text-muted">Archiving hides this space and pauses its reminders. Nothing is lost, and you can restore it anytime.</p>
+          <button type="button" class="btn btn-ghost btn-sm w-full" data-space-action data-action="space-archive" data-project-id="${esc(space.id)}">${icon('archive')}Archive space</button></div>
+          <div class="border-t border-line pt-3"><p class="mb-2 text-xs leading-relaxed text-muted">Deleting removes the space and everything in it for good.</p>
+          <button type="button" class="btn btn-danger btn-sm w-full" data-space-action data-action="space-delete" data-project-id="${esc(space.id)}">${icon('trash')}Delete space…</button></div>
+        </div>`;
+    modalRoot.innerHTML = `
+      <div class="fixed inset-0 z-[60] flex items-end justify-center bg-slate-950/45 p-0 backdrop-blur-[2px] sm:items-center sm:p-4" data-modal-backdrop>
+        <div class="w-full max-w-[380px] rounded-t-2xl border border-line bg-surface p-4 shadow-pop sm:rounded-2xl sm:p-5" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+          <div class="mb-3 flex items-center gap-2.5">
+            <span class="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-accent-soft text-accent">${icon(listing ? 'archive' : 'folder', 'h-4 w-4')}</span>
+            <h2 id="modal-title" class="min-w-0 flex-1 truncate font-display text-[17px] font-semibold tracking-[-0.015em] text-ink">${listing ? 'Archived spaces' : esc(space.name)}</h2>
+            <button type="button" class="icon-btn -mr-1" data-action="modal-cancel" aria-label="Close">${icon('close')}</button>
+          </div>
+          <p id="modal-error" class="alert-error mb-3 hidden" role="alert"></p>
+          ${body}
+        </div>
+      </div>`;
+    return;
+  }
   const project = getProject();
   const buttons = (submitLabel, danger = false) => `<div class="mt-4 flex justify-end gap-2">
     <button type="button" class="btn btn-ghost btn-sm" data-action="modal-cancel">Cancel</button>
@@ -1985,6 +2060,20 @@ function renderModal() {
     modalRoot.innerHTML = wrap('Delete this task?', `
       <p class="text-xs leading-relaxed text-muted">This permanently removes <strong class="font-semibold text-ink">${esc(modal.displayId)} — ${esc(modal.title)}</strong> and its history. This can’t be undone.</p>
       <p class="mt-2 text-xs leading-relaxed text-muted">If you only want it off the board, archive it instead.</p>`, 'Delete permanently', { danger: true, iconName: 'trash' });
+  } else if (modal.type === 'delete-space') {
+    const space = findSpace(modal.projectId);
+    if (!space) {
+      closeModal();
+      return;
+    }
+    const total = space.tasks.length;
+    modalRoot.innerHTML = wrap('Delete this space?', `
+      <p class="text-xs leading-relaxed text-muted">This permanently removes <strong class="font-semibold text-ink">${esc(space.name)}</strong>, its ${total} ${plural(total, 'task')} (including archived ones), lanes, labels, groups, and history. This can’t be undone.</p>
+      ${space.archivedAt ? '' : '<p class="mt-2 text-xs leading-relaxed text-muted">If you might need it later, archive it instead.</p>'}
+      <div class="mt-3">
+        <label class="field-label" for="modal-name">Type <strong class="font-mono text-ink">${esc(space.key)}</strong> to confirm</label>
+        <input id="modal-name" name="confirm" type="text" class="field" maxlength="20" autocomplete="off" autocapitalize="characters" spellcheck="false" required>
+      </div>`, 'Delete permanently', { danger: true, iconName: 'trash' });
   }
 }
 
@@ -2001,7 +2090,7 @@ async function handleModalSubmit(event) {
 
   if (submit) {
     submit.disabled = true;
-    submit.textContent = type === 'delete-task' ? 'Deleting…' : 'Creating…';
+    submit.textContent = type.startsWith('delete-') ? 'Deleting…' : 'Creating…';
   }
 
   try {
@@ -2051,6 +2140,14 @@ async function handleModalSubmit(event) {
       syncPanelClasses();
       syncUrl();
       showToast('Task deleted');
+    } else if (type === 'delete-space') {
+      const space = findSpace(state.modal.projectId);
+      if (!space) throw new Error('This space no longer exists.');
+      if (String(fd.get('confirm') || '').trim().toUpperCase() !== space.key.toUpperCase()) throw new Error(`Type ${space.key} to confirm.`);
+      await authedApi(`/api/projects/${space.id}`, { method: 'DELETE' });
+      closeModal();
+      await refreshBoard({ silent: true });
+      showToast(`Space “${space.name}” deleted`);
     }
   } catch (err) {
     if (err.status === 401) return;
@@ -2468,13 +2565,17 @@ function normalizeBoard(board) {
       groupName: t.groupName ?? t.moduleName ?? null,
     })),
   }));
-  return { generatedAt: board && board.generatedAt, projects };
+  return {
+    generatedAt: board && board.generatedAt,
+    projects: projects.filter((p) => !p.archivedAt),
+    archivedProjects: projects.filter((p) => p.archivedAt),
+  };
 }
 
 function reconcileBoard(board) {
   board = normalizeBoard(board);
-  const prev = state.data ? JSON.stringify(state.data.projects) : null;
-  const next = JSON.stringify(board.projects);
+  const prev = state.data ? JSON.stringify([state.data.projects, state.data.archivedProjects]) : null;
+  const next = JSON.stringify([board.projects, board.archivedProjects]);
   if (prev === next) return false;
 
   state.data = board;
@@ -2485,6 +2586,12 @@ function reconcileBoard(board) {
     project = projects.find((p) => p.key === state.pendingProject || p.id === state.pendingProject);
   }
   if (!project) project = projects[0] || null;
+  if (state.projectId && (!project || project.id !== state.projectId)) {
+    // The open space was archived or deleted: close its task panel, including unsaved forms.
+    state.selectedTaskId = null;
+    state.panelOpen = false;
+    state.panelMode = 'view';
+  }
   state.projectId = project ? project.id : null;
 
   if (state.pendingTask) {
@@ -2767,6 +2874,21 @@ document.addEventListener('click', (e) => {
     case 'new-space':
       closeSidebar();
       openModal({ type: 'new-space' });
+      break;
+    case 'space-options':
+      openSpaceModal('space-options', el.dataset.projectId);
+      break;
+    case 'archived-spaces':
+      openSpaceModal('archived-spaces');
+      break;
+    case 'space-archive':
+      setSpaceArchived(el.dataset.projectId, true);
+      break;
+    case 'space-restore':
+      setSpaceArchived(el.dataset.projectId, false);
+      break;
+    case 'space-delete':
+      openSpaceModal('delete-space', el.dataset.projectId);
       break;
     case 'new-label':
       openModal({ type: 'new-label' });

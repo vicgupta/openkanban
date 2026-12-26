@@ -31,6 +31,7 @@ Every account's board data lives in its **own SQLite database** — never in sha
 - **API keys** — create and revoke per-account keys from **API keys** in the sidebar; call the API with `Authorization: Bearer <key>` or `X-API-Key: <key>`.
 - **Editable board** — create spaces/tasks/labels/groups; edit title, Markdown notes, lane, priority, group, due date, reminder, labels; drag cards between lanes on desktop; archive/restore; delete with confirmation; History on every task.
 - **Bulk group edit** — **Select** in the Board/List toolbar (or `⌘`/`Ctrl`-click a card), pick tasks, choose a group, and **Set group**.
+- **Archive or delete a space** — the **⋯** button beside a space. Archived spaces are hidden, pause their reminders, and can be restored from **Archived spaces**; deleting is permanent and asks for the space key.
 - **Customizable lanes per space** — **Lanes** button in the board toolbar opens a manager to add, rename, reorder (up/down), change type, and delete lanes; deleting a lane with cards asks for a destination lane and moves every card there (never orphaned). New spaces start with Backlog / To Do / In Progress / Done.
 - **Due-date reminders** — choose none / at due time (09:00 UTC) / 1 hour before / 1 day before on any task. A scheduled job (Node in-process every minute; Cloudflare Cron Trigger `* * * * *`) emails one reminder per task per due date + setting. Done lanes and archived cards cancel pending reminders; changing the due date or reminder reschedules.
 - **Views** — Board, List, Groups, Labels; search (`⌘K`) and label/group/archived filters.
@@ -199,6 +200,7 @@ Authenticated (session cookie, or `Authorization: Bearer <key>` / `X-API-Key: <k
 - `DELETE /api/keys/:id` — revoke a key — **session only**
 - `GET /api/board` — spaces with lanes, labels, groups, tasks (including archived), and history
 - `POST /api/projects` `{ name, color? }`
+- `POST /api/projects/:id/archive` · `POST /api/projects/:id/restore` · `DELETE /api/projects/:id`
 - `POST /api/projects/:id/tasks` `{ title, notes?, laneId?, priority?, groupId?, labelIds?, dueDate?, reminder? }`
 - `PATCH /api/tasks/:id` — any of title, notes, laneId, priority, groupId, labelIds, dueDate, reminder
 - `PATCH /api/projects/:id/tasks` `{ taskIds, groupId }` — set or clear the group of many tasks at once

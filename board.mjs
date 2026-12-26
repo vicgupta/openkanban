@@ -77,7 +77,8 @@ export const BOARD_SCHEMA = [
     theme_intensity INTEGER NOT NULL DEFAULT 50,
     theme_grain INTEGER NOT NULL DEFAULT 0,
     sort_order INTEGER NOT NULL DEFAULT 0,
-    created_at INTEGER NOT NULL
+    created_at INTEGER NOT NULL,
+    archived_at INTEGER
   )`,
   'CREATE INDEX IF NOT EXISTS project_by_sort ON project(sort_order)',
   `CREATE TABLE IF NOT EXISTS lane (
@@ -150,6 +151,7 @@ export function ensureBoardSchema(db) {
     "ALTER TABLE task ADD COLUMN reminder TEXT NOT NULL DEFAULT 'none'",
     'ALTER TABLE task ADD COLUMN reminder_sent_key TEXT',
     'ALTER TABLE task ADD COLUMN reminder_sent_at INTEGER',
+    'ALTER TABLE project ADD COLUMN archived_at INTEGER',
   ]) {
     try {
       db.run(sql, []);
@@ -368,6 +370,7 @@ export function readBoard(db) {
       themeIntensity: p.theme_intensity,
       themeGrain: p.theme_grain,
       createdAt: p.created_at,
+      archivedAt: p.archived_at || null,
       lanes: lanes.map((l) => ({ id: l.id, name: l.name, status: l.status })),
       labels: labels.map((l) => ({ id: l.id, name: l.name, color: l.color })),
       groups: groups.map((m) => ({ id: m.id, name: m.name, description: m.description || '' })),
@@ -432,6 +435,47 @@ export function createProject(db, input) {
   const name = cleanName(input.name, { required: true, max: 80, label: 'Space name' });
   const color = Object.hasOwn(PROJECT_COLORS, input.color) ? input.color : 'indigo';
   return db.transaction(() => insertProject(db, { name, color, icon: input.icon }));
+}
+
+// Archiving hides a space and pauses its reminders. Restoring cancels reminders whose time
+// passed meanwhile, so nobody gets a burst of stale emails; future ones still fire.
+export function archiveProject(db, projectId, archived) {
+  const project = getProjectRow(db, projectId);
+  if (Boolean(project.archived_at) === archived) return { ok: true, changed: false };
+  return db.transaction(() => {
+    const now = Date.now();
+    db.run('UPDATE project SET archived_at = ? WHERE id = ?', [archived ? now : null, project.id]);
+    if (!archived) {
+      const tasks = db.all("SELECT id, due_date, reminder, reminder_sent_key FROM task WHERE project_id = ? AND reminder != 'none' AND due_date IS NOT NULL", [project.id]);
+      for (const task of tasks) {
+        const key = reminderKeyFor(task.due_date, task.reminder);
+        const dueAt = reminderTimeFor(task.due_date, task.reminder);
+        if (dueAt !== null && dueAt <= now && task.reminder_sent_key !== key) {
+          db.run('UPDATE task SET reminder_sent_key = ? WHERE id = ?', [key, task.id]);
+        }
+      }
+    }
+    return { ok: true, changed: true };
+  });
+}
+
+function deleteProjectRows(db, id) {
+  db.run('DELETE FROM task_history WHERE task_id IN (SELECT id FROM task WHERE project_id = ?)', [id]);
+  db.run('DELETE FROM task_label WHERE task_id IN (SELECT id FROM task WHERE project_id = ?)', [id]);
+  db.run('DELETE FROM task WHERE project_id = ?', [id]);
+  db.run('DELETE FROM module WHERE project_id = ?', [id]);
+  db.run('DELETE FROM label WHERE project_id = ?', [id]);
+  db.run('DELETE FROM lane WHERE project_id = ?', [id]);
+  db.run('DELETE FROM project WHERE id = ?', [id]);
+}
+
+// Permanently removes a space and everything in it.
+export function deleteProject(db, projectId) {
+  const project = getProjectRow(db, projectId);
+  return db.transaction(() => {
+    deleteProjectRows(db, project.id);
+    return { ok: true };
+  });
 }
 
 function insertLabel(db, projectId, { name, color = 'blue' }) {
@@ -860,14 +904,7 @@ export function importProjects(db, projects, { replace = false, actorFallback = 
       const existingRow = db.get('SELECT id FROM project WHERE key = ?', [key]);
       if (existingRow) {
         if (replace) {
-          const id = existingRow.id;
-          db.run('DELETE FROM task_history WHERE task_id IN (SELECT id FROM task WHERE project_id = ?)', [id]);
-          db.run('DELETE FROM task_label WHERE task_id IN (SELECT id FROM task WHERE project_id = ?)', [id]);
-          db.run('DELETE FROM task WHERE project_id = ?', [id]);
-          db.run('DELETE FROM module WHERE project_id = ?', [id]);
-          db.run('DELETE FROM label WHERE project_id = ?', [id]);
-          db.run('DELETE FROM lane WHERE project_id = ?', [id]);
-          db.run('DELETE FROM project WHERE id = ?', [id]);
+          deleteProjectRows(db, existingRow.id);
         } else {
           key = uniqueKey(key, existing);
         }
@@ -1012,12 +1049,13 @@ export function buildReminderEmail(task, { to, appUrl = '' } = {}) {
 }
 
 // Send reminders that are due for one user's database. Safe to call every minute:
-// each reminder (dueDate + setting) is emailed at most once, and never for Done/archived tasks.
+// each reminder (dueDate + setting) is emailed at most once, and never for Done/archived tasks
+// or tasks in an archived space.
 export async function processDueReminders(db, { now = Date.now(), to = '', sendEmail = null, appUrl = '', log = console } = {}) {
   const rows = db.all(`
     SELECT t.*, p.name AS project_name, p.key AS project_key, l.name AS lane_name, l.status AS lane_status
     FROM task t JOIN project p ON p.id = t.project_id JOIN lane l ON l.id = t.lane_id
-    WHERE t.archived_at IS NULL AND l.status != 'done' AND t.reminder IS NOT NULL AND t.reminder != 'none' AND t.due_date IS NOT NULL
+    WHERE t.archived_at IS NULL AND p.archived_at IS NULL AND l.status != 'done' AND t.reminder IS NOT NULL AND t.reminder != 'none' AND t.due_date IS NOT NULL
     ORDER BY t.due_date ASC, t.number ASC
   `, []);
   let checked = 0;
