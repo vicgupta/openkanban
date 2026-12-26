@@ -15,7 +15,7 @@ import {
   BoardError, ensureBoardSchema, readBoard, createProject, createLabel, createGroup,
   createTask, updateTask, archiveTask, deleteTask, createStarterWorkspace, importProjects,
   createLane, updateLane, deleteLane, processDueReminders, updateTasksGroup,
-  archiveProject, deleteProject, updateProject, updateLabel, deleteLabel,
+  archiveProject, deleteProject, updateProject, updateLabel, deleteLabel, updateGroup, deleteGroup,
 } from '../board.mjs';
 
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
@@ -447,6 +447,10 @@ export class UserBoardV3 extends DurableObject {
         return { label: createLabel(this.db, b.projectId, b) };
       case 'update-label':
         return updateLabel(this.db, b.labelId, b);
+      case 'update-group':
+        return updateGroup(this.db, b.groupId, b);
+      case 'delete-group':
+        return deleteGroup(this.db, b.groupId, b.actor || 'web');
       case 'delete-label':
         return deleteLabel(this.db, b.labelId, b.actor || 'web');
       case 'create-group':
@@ -662,6 +666,17 @@ async function handleCreateGroup(request, env, projectId) {
   return json(result, 201);
 }
 
+async function handleUpdateGroup(request, env, groupId) {
+  const user = requireUser(request);
+  const body = await readJsonBody(request);
+  return json(await callUserBoard(env, user.id, 'update-group', { ...body, groupId }), 200);
+}
+
+async function handleDeleteGroup(request, env, groupId) {
+  const user = requireUser(request);
+  return json(await callUserBoard(env, user.id, 'delete-group', { groupId, actor: actorName(user) }), 200);
+}
+
 async function handleCreateLane(request, env, projectId) {
   const user = requireUser(request);
   const body = await readJsonBody(request);
@@ -730,6 +745,7 @@ const PROJECT_CHILD_ROUTE = /^\/api\/projects\/([^/]+)\/(tasks|labels|groups|mod
 const PROJECT_ROUTE = /^\/api\/projects\/([^/]+)(?:\/(archive|restore))?$/;
 const API_KEY_ROUTE = /^\/api\/keys\/([^/]+)$/;
 const LABEL_ROUTE = /^\/api\/labels\/([^/]+)$/;
+const GROUP_ROUTE = /^\/api\/groups\/([^/]+)$/;
 const LANE_ROUTE = /^\/api\/lanes\/([^/]+)$/;
 
 async function handleApi(request, env, url) {
@@ -778,6 +794,12 @@ async function handleApi(request, env, url) {
   if (labelMatch) {
     if (method === 'PATCH') return handleUpdateLabel(request, env, labelMatch[1]);
     if (method === 'DELETE') return handleDeleteLabel(request, env, labelMatch[1]);
+  }
+
+  const groupMatch = pathname.match(GROUP_ROUTE);
+  if (groupMatch) {
+    if (method === 'PATCH') return handleUpdateGroup(request, env, groupMatch[1]);
+    if (method === 'DELETE') return handleDeleteGroup(request, env, groupMatch[1]);
   }
 
   const laneMatch = pathname.match(LANE_ROUTE);

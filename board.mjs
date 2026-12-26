@@ -560,6 +560,38 @@ export function createGroup(db, projectId, input) {
   });
 }
 
+function getGroupRow(db, groupId) {
+  const group = db.get('SELECT * FROM module WHERE id = ?', [String(groupId)]);
+  if (!group) throw new BoardError(404, 'Group not found.');
+  return group;
+}
+
+// Renames a group. Task history keeps the name it had at the time.
+export function updateGroup(db, groupId, input) {
+  const group = getGroupRow(db, groupId);
+  const name = cleanName(input.name, { required: true, max: 80, label: 'Group name' });
+  return db.transaction(() => {
+    const dup = db.get('SELECT id FROM module WHERE project_id = ? AND lower(name) = lower(?) AND id != ?', [group.project_id, name, group.id]);
+    if (dup) throw new BoardError(409, 'A group with that name already exists in this space.');
+    const changed = name !== group.name;
+    if (changed) db.run('UPDATE module SET name = ? WHERE id = ?', [name, group.id]);
+    return { ok: true, changed, group: { id: group.id, name, description: group.description } };
+  });
+}
+
+// Deletes a group. Its tasks (including archived ones) stay, with no group.
+export function deleteGroup(db, groupId, actor = 'web') {
+  const group = getGroupRow(db, groupId);
+  return db.transaction(() => {
+    const now = Date.now();
+    const tasks = db.all('SELECT id FROM task WHERE module_id = ?', [group.id]);
+    for (const task of tasks) addHistory(db, task.id, actor, now, 'group', group.name, '');
+    db.run('UPDATE task SET module_id = NULL WHERE module_id = ?', [group.id]);
+    db.run('DELETE FROM module WHERE id = ?', [group.id]);
+    return { ok: true, ungrouped: tasks.length };
+  });
+}
+
 /* ------------------------------------------------------------------ */
 /* Lanes (customizable per space)                                     */
 /* ------------------------------------------------------------------ */

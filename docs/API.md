@@ -247,6 +247,12 @@ Permanently deletes the space with all its tasks (including archived), lanes, la
 Create a group in a space. Body: `{ "name": "Q1 Launch", "description": "Spring launch" }` (`name` required 1–80; `description` optional ≤ 500).
 `201 {"group":{"id":"…","name":"Q1 Launch","description":"Spring launch"}}`. Errors: `404 Space not found.`, `409 A group with that name already exists in this space.`
 
+#### `PATCH /api/groups/:id`
+Rename a group. Body: `{ "name": "New name" }` (required, 1–80 chars; the description cannot be changed). `200 {"ok":true,"changed":true|false,"group":{"id":"…","name":"New name","description":"…"}}`. Task history keeps the old name. Errors: `400`, `404 Group not found.`, `409 A group with that name already exists in this space.`
+
+#### `DELETE /api/groups/:id`
+Permanently deletes the group. Its tasks, including archived ones, stay with no group, and each gets a `group` history entry. `200 {"ok":true,"ungrouped":N}` (`N` = tasks that were in it), or `404 Group not found.` **Irreversible, with no confirmation step.**
+
 #### `POST /api/projects/:id/labels`
 Create a label. Body: `{ "name": "SEO", "color": "green" }` (`name` required 1–40; `color` optional).
 `201 {"label":{"id":"…","name":"SEO","color":"green"}}`. Errors: `404 Space not found.`, `409 A label with that name already exists in this space.`
@@ -320,7 +326,7 @@ Permanently deletes the task, its labels links and its history. `200 {"ok":true}
   - `APP_BASE_URL` sets the link host in emails.
 
 #### Not available via the API (as of this version)
-- Rename/delete a group, or change a label's color or a space's color or key (spaces can be created/renamed/archived/restored/deleted; labels can be created/renamed/deleted; groups can only be created; lanes can be added/renamed/reordered/deleted; tasks can be assigned). Groups/labels cannot be edited or deleted through the API yet.
+- Change a group's description, a label's color, or a space's color or key (spaces can be created/renamed/archived/restored/deleted; groups and labels can be created/renamed/deleted; lanes can be added/renamed/reordered/deleted; tasks can be assigned).
 - Edit a user's name/email/password or delete an account.
 - Pagination or filtered board queries — fetch `/api/board` and filter client-side.
 
@@ -449,7 +455,7 @@ await r.json();
 - **Archived tasks** remain in `/api/board`; filter with `t.archivedAt == null` for active work. Archive is reversible (`restore`); `DELETE` is permanent.
 - **Clearing fields**: `{ "groupId": null }`, `{ "dueDate": null }`, `{ "labelIds": [] }`, `{ "reminder": "none" }`.
 - **Duplicate names**: labels and groups are unique per space (case-insensitive) → create once, then reuse the returned ID; `409` means it already exists.
-- **Don't invent endpoints** for renaming/deleting groups — they don't exist yet. Spaces can be created, renamed, archived, restored, and deleted; labels can be created, renamed, and deleted; groups can only be created; lanes have full add/rename/reorder/delete endpoints; tasks can be created, updated, archived, restored, deleted.
+- **Don't invent endpoints** — use only the ones documented here. Spaces can be created, renamed, archived, restored, and deleted; groups and labels can be created, renamed, and deleted; lanes have full add/rename/reorder/delete endpoints; tasks can be created, updated, archived, restored, deleted.
 - **Rate limits**: don't hammer login/signup; reuse a valid key/session. API keys are not rate-limited currently, but be reasonable (poll `/api/board` at ≥5 s intervals).
 - **Secrets**: an API key is a bearer credential. Keep it out of logs, prompts, and commits; revoke compromised keys with `DELETE /api/keys/:id`.
 - **API key vs session**: use API keys for automation; use the cookie session only to create/list/revoke keys.

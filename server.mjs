@@ -20,7 +20,7 @@ import {
   BoardError, readBoard, createProject, createLabel, createGroup, createTask, updateTask,
   archiveTask, deleteTask, createStarterWorkspace, importProjects, createLane, updateLane,
   deleteLane, processDueReminders, updateTasksGroup,
-  archiveProject, deleteProject, updateProject, updateLabel, deleteLabel,
+  archiveProject, deleteProject, updateProject, updateLabel, deleteLabel, updateGroup, deleteGroup,
 } from './board.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -540,6 +540,17 @@ async function handleCreateGroup(req, res) {
   sendJson(res, 201, { group: groupRow });
 }
 
+async function handleUpdateGroup(req, res) {
+  const user = requireUser(req);
+  const body = await readJsonBody(req);
+  sendJson(res, 200, withUserDb(user.id, (userDb) => updateGroup(userDb, req.params.id, body)));
+}
+
+function handleDeleteGroup(req, res) {
+  const user = requireUser(req);
+  sendJson(res, 200, withUserDb(user.id, (userDb) => deleteGroup(userDb, req.params.id, actorName(user))));
+}
+
 async function handleCreateLane(req, res) {
   const user = requireUser(req);
   const body = await readJsonBody(req);
@@ -666,6 +677,7 @@ const PROJECT_CHILD_ROUTE = /^\/api\/projects\/([^/]+)\/(tasks|labels|groups|mod
 const PROJECT_ROUTE = /^\/api\/projects\/([^/]+)(?:\/(archive|restore))?$/;
 const API_KEY_ROUTE = /^\/api\/keys\/([^/]+)$/;
 const LABEL_ROUTE = /^\/api\/labels\/([^/]+)$/;
+const GROUP_ROUTE = /^\/api\/groups\/([^/]+)$/;
 const LANE_ROUTE = /^\/api\/lanes\/([^/]+)$/;
 
 async function handleApi(req, res, url) {
@@ -769,6 +781,19 @@ async function handleApi(req, res, url) {
     }
     if (method === 'DELETE') {
       handleDeleteLabel(req, res);
+      return;
+    }
+  }
+
+  const groupMatch = pathname.match(GROUP_ROUTE);
+  if (groupMatch) {
+    req.params = { id: groupMatch[1] };
+    if (method === 'PATCH') {
+      await handleUpdateGroup(req, res);
+      return;
+    }
+    if (method === 'DELETE') {
+      handleDeleteGroup(req, res);
       return;
     }
   }

@@ -135,7 +135,7 @@ Both `server.mjs` and `worker/index.mjs` must implement identical behaviour:
   (`applyAccent`, `refreshDynamicColors`); elements with inline colors carry `data-label-color` / `data-project-color`
   so `toggleTheme()` can refresh them in place without re-rendering (preserving unsaved form input).
   Dark mode maps spaces/labels to Night Owl accents (`NIGHT_OWL_ACCENTS` / `NIGHT_OWL_DAY_HEX` in `app.js`).
-- Modals: `openModal({type})` types `new-space`, `new-label`, `new-group`, `delete-task`, `api-keys`, `lanes`, `space-options`, `archived-spaces`, `delete-space`, `label-options`, `delete-label`.
+- Modals: `openModal({type})` types `new-space`, `new-label`, `new-group`, `delete-task`, `api-keys`, `lanes`, `space-options`, `archived-spaces`, `delete-space`, `label-options`, `delete-label`, `group-options`, `delete-group`.
 - Archived spaces: `/api/board` returns them in `projects` with `archivedAt`; `normalizeBoard()` splits them into `state.data.projects` (active) and `state.data.archivedProjects`.
 - The **Lanes** modal (toolbar → Lanes) edits lanes live: rename on blur/Enter, type select, up/down reorder, add form, delete with destination confirmation. `refreshBoard()` is a promise queue (`refreshChain`) so mutation handlers always await a fetch that started after their write — keep it that way.
   `modal-form` submits via `handleModalSubmit`; `api-key-form` submits via `handleApiKeyFormSubmit`.
@@ -172,4 +172,4 @@ T=$(mktemp -d); DATABASE_PATH="$T/app.sqlite" USERS_DIR="$T/users" PORT=4190 nod
   Both are served by the Worker/Node as static assets. No worker code change is needed to publish docs (assets upload
   on deploy), but run `npm run deploy:cf` after syncing so the live site gets the new files.
 - Keep the "Not available via the API" list accurate — today there is no endpoint to
-  rename/delete groups, edit the account, or paginate/filter the board.
+  edit a group's description, edit the account, or paginate/filter the board.

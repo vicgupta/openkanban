@@ -27,6 +27,8 @@ Keys have full read/write access to the owning account's boards, survive logout,
   POST   /api/projects/:id/archive                   (reversible: /restore)
   DELETE /api/projects/:id                           (permanent: space and everything in it; prefer archive)
   POST   /api/projects/:id/groups                    {"name","description"?}   (alias: /modules)
+  PATCH  /api/groups/:id                             {"name"}   (rename)
+  DELETE /api/groups/:id                             (permanent: its tasks stay, with no group)
   POST   /api/projects/:id/labels                    {"name","color"?}
   PATCH  /api/labels/:id                             {"name"}   (rename)
   DELETE /api/labels/:id                             (permanent: comes off every task; tasks stay)
@@ -54,7 +56,7 @@ Keys have full read/write access to the owning account's boards, survive logout,
 - Archived tasks and spaces stay in /api/board with archivedAt set; DELETE is permanent.
 - Clearing fields: {"groupId":null}, {"dueDate":null}, {"labelIds":[]}.
 - Set a normal User-Agent (browser-like); default Python-urllib UA can be blocked by Cloudflare before reaching the API.
-- No endpoint exists to rename/delete groups. Lane endpoints are in the full API reference.
+- Lane endpoints are in the full API reference.
 - Groups were previously called Modules: API also returns legacy "modules"/"moduleId"/"moduleName" aliases.
 
 ## Minimal example

@@ -1066,13 +1066,14 @@ function groupsHtml(project) {
     return `<section class="rounded-xl border border-line bg-surface p-3.5 shadow-card sm:p-4" aria-label="${esc(m.name)}">
       <div class="flex items-start justify-between gap-4">
         <div class="min-w-0">
-          <h2 class="font-display text-[16px] font-semibold tracking-[-0.015em] text-ink">${esc(m.name)}</h2>
-          ${m.description ? `<p class="mt-1 max-w-[70ch] text-xs leading-relaxed text-muted">${esc(m.description)}</p>` : ''}
+          <h2 class="break-words font-display text-[16px] font-semibold tracking-[-0.015em] text-ink">${esc(m.name)}</h2>
+          ${m.description ? `<p class="mt-1 max-w-[70ch] break-words text-xs leading-relaxed text-muted">${esc(m.description)}</p>` : ''}
         </div>
-        <div class="shrink-0 text-right">
+        <div class="ml-auto shrink-0 text-right">
           <div class="font-display text-[19px] font-bold leading-none tracking-[-0.02em] tabular-nums text-ink">${pct}%</div>
           <div class="mt-1 text-[10.5px] text-muted">${done} of ${mTasks.length} done</div>
         </div>
+        <button type="button" class="icon-btn -ml-2 -mr-1 -mt-1 h-7 w-7 shrink-0" data-action="group-options" data-group-id="${esc(m.id)}" aria-label="Options for ${esc(m.name)}" title="Rename or delete">${icon('more')}</button>
       </div>
       <div class="mt-3 h-1.5 overflow-hidden rounded-full bg-line" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}" aria-label="${esc(m.name)} progress"><div class="h-full rounded-full bg-accent transition-[width] duration-500" style="width:${pct}%"></div></div>
       ${breakdown ? `<div class="mt-2 flex flex-wrap items-center gap-x-3.5 gap-y-1 text-[11px] text-muted">${breakdown}</div>` : ''}
@@ -1343,7 +1344,6 @@ function taskFormPanelHtml(project, task) {
   const prioOptions = PRIORITY_OPTIONS.map(([value, label]) => `<option value="${value}"${value === priority ? ' selected' : ''}>${label}</option>`).join('');
   const reminder = task ? (task.reminder || 'none') : 'none';
   const reminderOptions = REMINDER_OPTIONS.map(([value, label]) => `<option value="${value}"${value === reminder ? ' selected' : ''}>${label}</option>`).join('');
-  const groupOptions = `<option value="">No group</option>${project.groups.map((m) => `<option value="${esc(m.id)}"${task && task.groupId === m.id ? ' selected' : ''}>${esc(m.name)}</option>`).join('')}`;
 
   return `
     <header class="flex h-12 shrink-0 items-center gap-2 border-b border-line bg-surface/90 px-3.5 sm:px-4">
@@ -1378,7 +1378,7 @@ function taskFormPanelHtml(project, task) {
           </div>
           <div>
             <label class="field-label" for="tf-group">Group</label>
-            <div class="relative"><select id="tf-group" name="groupId" class="field appearance-none pr-8">${groupOptions}</select><span class="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-muted">${icon('chevron', 'h-3.5 w-3.5')}</span></div>
+            <div class="relative"><select id="tf-group" name="groupId" class="field appearance-none pr-8">${formGroupOptionsHtml(project, task ? task.groupId : '')}</select><span class="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-muted">${icon('chevron', 'h-3.5 w-3.5')}</span></div>
           </div>
           <div>
             <label class="field-label" for="tf-due">Due date</label>
@@ -1430,7 +1430,16 @@ function formLabelsHtml(project, selectedIds) {
     : `<p class="text-[11.5px] text-muted">No labels yet. Create them from the Labels page.</p>`;
 }
 
-// Labels can change while a task form is open; refresh only its label list so the draft survives.
+function formGroupOptionsHtml(project, selectedId) {
+  return `<option value="">No group</option>${project.groups.map((m) => `<option value="${esc(m.id)}"${m.id === selectedId ? ' selected' : ''}>${esc(m.name)}</option>`).join('')}`;
+}
+
+// Labels and groups can change while a task form is open; refresh only those fields so the draft survives.
+function syncFormGroups(project) {
+  const select = document.getElementById('tf-group');
+  if (select && project) select.innerHTML = formGroupOptionsHtml(project, select.value);
+}
+
 function syncFormLabels(project) {
   const box = document.getElementById('tf-labels');
   if (!box || !project) return;
@@ -1705,6 +1714,10 @@ function findSpace(projectId) {
 
 function findLabel(labelId) {
   return getProject()?.labels.find((l) => l.id === labelId) || null;
+}
+
+function findGroup(groupId) {
+  return getProject()?.groups.find((m) => m.id === groupId) || null;
 }
 
 function openSpaceModal(type, projectId) {
@@ -2044,9 +2057,10 @@ function renderModal() {
     return;
   }
   const project = getProject();
-  if (modal.type === 'label-options') {
-    const label = findLabel(modal.labelId);
-    if (!label) {
+  if (modal.type === 'label-options' || modal.type === 'group-options') {
+    const kind = modal.type === 'label-options' ? 'label' : 'group';
+    const item = kind === 'label' ? findLabel(modal.labelId) : findGroup(modal.groupId);
+    if (!item) {
       closeModal();
       return;
     }
@@ -2054,21 +2068,21 @@ function renderModal() {
       <div class="fixed inset-0 z-[60] flex items-end justify-center bg-slate-950/45 p-0 backdrop-blur-[2px] sm:items-center sm:p-4" data-modal-backdrop>
         <div class="w-full max-w-[380px] rounded-t-2xl border border-line bg-surface p-4 shadow-pop sm:rounded-2xl sm:p-5" role="dialog" aria-modal="true" aria-labelledby="modal-title">
           <div class="mb-3 flex items-center gap-2.5">
-            <span class="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-accent-soft text-accent">${icon('labels', 'h-4 w-4')}</span>
-            <h2 id="modal-title" class="min-w-0 flex-1 truncate font-display text-[17px] font-semibold tracking-[-0.015em] text-ink">${esc(label.name)}</h2>
+            <span class="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-accent-soft text-accent">${icon(`${kind}s`, 'h-4 w-4')}</span>
+            <h2 id="modal-title" class="min-w-0 flex-1 truncate font-display text-[17px] font-semibold tracking-[-0.015em] text-ink">${esc(item.name)}</h2>
             <button type="button" class="icon-btn -mr-1" data-action="modal-cancel" aria-label="Close">${icon('close')}</button>
           </div>
           <p id="modal-error" class="alert-error mb-3 hidden" role="alert"></p>
           <div class="flex flex-col gap-3">
-            <form id="modal-form" data-modal-type="rename-label" novalidate>
-              <label class="field-label" for="modal-name">Label name</label>
+            <form id="modal-form" data-modal-type="rename-${kind}" novalidate>
+              <label class="field-label" for="modal-name">${cap(kind)} name</label>
               <div class="flex items-center gap-2">
-                <input id="modal-name" name="name" type="text" class="field min-w-0 flex-1" maxlength="40" value="${esc(label.name)}" autocomplete="off" required>
+                <input id="modal-name" name="name" type="text" class="field min-w-0 flex-1" maxlength="${kind === 'label' ? 40 : 80}" value="${esc(item.name)}" autocomplete="off" required>
                 <button type="submit" id="modal-submit" class="btn btn-primary">Rename</button>
               </div>
             </form>
-            <div class="border-t border-line pt-3"><p class="mb-2 text-xs leading-relaxed text-muted">Deleting takes this label off every task. The tasks stay.</p>
-            <button type="button" class="btn btn-danger btn-sm w-full" data-action="label-delete" data-label-id="${esc(label.id)}">${icon('trash')}Delete label…</button></div>
+            <div class="border-t border-line pt-3"><p class="mb-2 text-xs leading-relaxed text-muted">${kind === 'label' ? 'Deleting takes this label off every task.' : 'Deleting leaves its tasks with no group.'} The tasks stay.</p>
+            <button type="button" class="btn btn-danger btn-sm w-full" data-action="${kind}-delete" data-${kind}-id="${esc(item.id)}">${icon('trash')}Delete ${kind}…</button></div>
           </div>
         </div>
       </div>`;
@@ -2133,6 +2147,15 @@ function renderModal() {
     const used = project.tasks.filter((t) => t.labels.some((l) => l.id === label.id)).length;
     modalRoot.innerHTML = wrap('Delete this label?', `
       <p class="text-xs leading-relaxed text-muted">This permanently deletes <strong class="break-words font-semibold text-ink">${esc(label.name)}</strong>${used ? ` and takes it off ${used} ${plural(used, 'task')} (including archived ones). The tasks stay.` : '. No tasks use it.'} This can’t be undone.</p>`, 'Delete label', { danger: true, iconName: 'trash' });
+  } else if (modal.type === 'delete-group') {
+    const group = findGroup(modal.groupId);
+    if (!group) {
+      closeModal();
+      return;
+    }
+    const used = project.tasks.filter((t) => t.groupId === group.id).length;
+    modalRoot.innerHTML = wrap('Delete this group?', `
+      <p class="text-xs leading-relaxed text-muted">This permanently deletes <strong class="break-words font-semibold text-ink">${esc(group.name)}</strong>${used ? ` and leaves ${used} ${plural(used, 'task')} (including archived ones) with no group. The tasks stay.` : '. No tasks are in it.'} This can’t be undone.</p>`, 'Delete group', { danger: true, iconName: 'trash' });
   } else if (modal.type === 'delete-space') {
     const space = findSpace(modal.projectId);
     if (!space) {
@@ -2234,6 +2257,18 @@ async function handleModalSubmit(event) {
       closeModal();
       await refreshBoard({ silent: true });
       showToast('Label deleted');
+    } else if (type === 'rename-group') {
+      const name = String(fd.get('name') || '').trim();
+      if (!name) throw new Error('Enter a name for the group.');
+      const res = await authedApi(`/api/groups/${state.modal.groupId}`, { method: 'PATCH', body: { name } });
+      closeModal();
+      await refreshBoard({ silent: true });
+      if (res.changed) showToast(`Group renamed to “${res.group.name}”`);
+    } else if (type === 'delete-group') {
+      await authedApi(`/api/groups/${state.modal.groupId}`, { method: 'DELETE' });
+      closeModal();
+      await refreshBoard({ silent: true });
+      showToast('Group deleted');
     } else if (type === 'delete-space') {
       const space = findSpace(state.modal.projectId);
       if (!space) throw new Error('This space no longer exists.');
@@ -2691,6 +2726,7 @@ function reconcileBoard(board) {
   if (prev === next) return false;
 
   const labelsBefore = JSON.stringify(getProject()?.labels);
+  const groupsBefore = JSON.stringify(getProject()?.groups);
   state.data = board;
   const projects = board.projects;
 
@@ -2740,6 +2776,7 @@ function reconcileBoard(board) {
 
   renderAll();
   if (JSON.stringify(project?.labels) !== labelsBefore) syncFormLabels(project);
+  if (JSON.stringify(project?.groups) !== groupsBefore) syncFormGroups(project);
   syncPanelClasses();
   syncUrl();
   return true;
@@ -3012,6 +3049,12 @@ document.addEventListener('click', (e) => {
       break;
     case 'new-label':
       openModal({ type: 'new-label' });
+      break;
+    case 'group-options':
+      openModal({ type: 'group-options', groupId: el.dataset.groupId });
+      break;
+    case 'group-delete':
+      openModal({ type: 'delete-group', groupId: el.dataset.groupId });
       break;
     case 'new-group':
       openModal({ type: 'new-group' });

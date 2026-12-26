@@ -33,7 +33,7 @@ Every account's board data lives in its **own SQLite database** — never in sha
 - **Quick edits in the task panel** — change priority, group, due date, and labels in place; each saves immediately. **Edit** opens the full form.
 - **Bulk group edit** — **Select** in the Board/List toolbar (or `⌘`/`Ctrl`-click a card), pick tasks, choose a group, and **Set group**.
 - **Rename, archive, or delete a space** — the **⋯** button beside a space. Archived spaces are hidden, pause their reminders, and can be restored from **Archived spaces**; deleting is permanent and asks for the space key.
-- **Rename or delete labels** — the **⋯** button on a label in the Labels view; deleting takes it off every task and keeps the tasks.
+- **Rename or delete labels and groups** — the **⋯** button in the Labels and Groups views; deleting one never deletes its tasks.
 - **Customizable lanes per space** — **Lanes** button in the board toolbar opens a manager to add, rename, reorder (up/down), change type, and delete lanes; deleting a lane with cards asks for a destination lane and moves every card there (never orphaned). New spaces start with Backlog / To Do / In Progress / Done.
 - **Due-date reminders** — choose none / at due time (09:00 UTC) / 1 hour before / 1 day before on any task. A scheduled job (Node in-process every minute; Cloudflare Cron Trigger `* * * * *`) emails one reminder per task per due date + setting. Done lanes and archived cards cancel pending reminders; changing the due date or reminder reschedules.
 - **Views** — Board, List, Groups, Labels; search (`⌘K`) and label/group/archived filters.
@@ -209,7 +209,7 @@ Authenticated (session cookie, or `Authorization: Bearer <key>` / `X-API-Key: <k
 - `PATCH /api/projects/:id/tasks` `{ taskIds, groupId }` — set or clear the group of many tasks at once
 - `POST /api/tasks/:id/archive` · `POST /api/tasks/:id/restore` · `DELETE /api/tasks/:id`
 - `POST /api/projects/:id/labels` `{ name, color? }` · `PATCH /api/labels/:id` `{ name }` · `DELETE /api/labels/:id`
-- `POST /api/projects/:id/groups` `{ name, description? }`
+- `POST /api/projects/:id/groups` `{ name, description? }` · `PATCH /api/groups/:id` `{ name }` · `DELETE /api/groups/:id`
 - `POST /api/projects/:id/lanes` `{ name, status? }` · `PATCH /api/lanes/:id` `{ name?, status?, index? }` · `DELETE /api/lanes/:id` `{ moveToLaneId? }`
 
 Backward compatibility: responses also include legacy `modules` / `moduleId` / `moduleName` aliases, `POST /api/projects/:id/modules` and `moduleId` inputs are still accepted, and `public/index.html` loads assets with a `?v=` cache-busting query so stale cached bundles recover on reload.
