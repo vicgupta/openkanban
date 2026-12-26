@@ -1385,6 +1385,17 @@ function taskFormPanelHtml(project, task) {
     </form>`;
 }
 
+function groupPickerHtml(project, task) {
+  if (!project.groups.length) return '<span class="text-muted/60">No group</span>';
+  const options = project.groups.map((m) => `<option value="${esc(m.id)}"${task.groupId === m.id ? ' selected' : ''}>${esc(m.name)}</option>`).join('');
+  return `<span class="relative block w-full min-w-0">
+    <select id="panel-group-select" data-task-id="${esc(task.id)}" aria-label="Group" class="h-7 w-full cursor-pointer appearance-none truncate rounded-md border border-line bg-surface pl-2 pr-7 text-xs font-semibold text-ink outline-none transition hover:border-line-strong focus:border-accent focus:ring-2 focus:ring-accent/15 disabled:opacity-60">
+      <option value="">No group</option>${options}
+    </select>
+    <span class="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-muted">${icon('chevron', 'h-3 w-3')}</span>
+  </span>`;
+}
+
 function taskViewPanelHtml(project, task) {
   const reminderText = task.reminder && task.reminder !== 'none'
     ? `${esc(REMINDER_LABELS[task.reminder] || task.reminder)}${task.reminderSentAt ? ` <span class="font-normal text-muted">&middot; sent ${esc(relTime(task.reminderSentAt))}</span>` : ''}`
@@ -1392,7 +1403,7 @@ function taskViewPanelHtml(project, task) {
   const meta = [
     ['Status', statusPill(project, task)],
     ['Priority', prioHtml(task.priority) || '<span class="text-muted/60">None</span>'],
-    ['Group', task.groupName ? esc(task.groupName) : '<span class="text-muted/60">No group</span>'],
+    ['Group', groupPickerHtml(project, task)],
     ['Due date', task.dueDate ? esc(formatDue(task.dueDate)) : '<span class="text-muted/60">No due date</span>'],
     ['Reminder', reminderText],
     ['Created', esc(formatDate(task.createdAt))],
@@ -2115,6 +2126,29 @@ async function moveTaskToLane(taskId, laneId) {
   }
 }
 
+async function changeTaskGroup(select) {
+  const { taskId } = select.dataset;
+  const groupId = select.value || null;
+  const groupName = select.selectedOptions[0]?.textContent || '';
+  const viewingTask = () => state.panelOpen && state.panelMode === 'view' && state.selectedTaskId === taskId;
+  // Block Edit while saving so the form can't open with (and later save back) the old group.
+  const editBtn = panel.querySelector('[data-action="panel-edit"]');
+  select.disabled = true;
+  if (editBtn) editBtn.disabled = true;
+  try {
+    await authedApi(`/api/tasks/${taskId}`, { method: 'PATCH', body: { groupId } });
+    await refreshBoard({ silent: true });
+    showToast(groupId ? `Group changed to ${groupName}` : 'Group cleared');
+  } catch (err) {
+    if (err.status === 401) return;
+    showToast(err.message || 'Could not change the group');
+  }
+  if (viewingTask()) {
+    renderPanel();
+    updatePanelFocus('#panel-group-select');
+  }
+}
+
 async function archiveSelectedTask(archived) {
   const task = getSelectedTask();
   if (!task) return;
@@ -2621,6 +2655,10 @@ panel.addEventListener('submit', (e) => {
     e.preventDefault();
     submitTaskForm(e.target);
   }
+});
+
+panel.addEventListener('change', (e) => {
+  if (e.target && e.target.id === 'panel-group-select') changeTaskGroup(e.target);
 });
 
 modalRoot.addEventListener('submit', handleModalSubmit);
