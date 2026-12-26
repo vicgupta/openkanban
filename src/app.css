@@ -524,8 +524,9 @@
 
   /* Board ------------------------------------------------------------ */
 
+  /* Lanes share the full board width equally; past their minimum width the board scrolls. */
   .lane {
-    @apply flex h-full w-[86vw] max-w-[320px] shrink-0 snap-center flex-col rounded-xl border border-lane-border bg-lane p-1.5 transition sm:w-[252px] lg:w-auto lg:min-w-[190px] lg:max-w-[400px] lg:flex-1;
+    @apply flex h-full min-w-0 flex-[1_0_86vw] snap-center flex-col rounded-xl border border-lane-border bg-lane p-1.5 transition sm:flex-[1_0_252px] lg:flex-[1_0_190px];
   }
 
   .lane.drag-over {
