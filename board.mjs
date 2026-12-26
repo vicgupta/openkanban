@@ -506,6 +506,42 @@ export function createLabel(db, projectId, input) {
   });
 }
 
+function getLabelRow(db, labelId) {
+  const label = db.get('SELECT * FROM label WHERE id = ?', [String(labelId)]);
+  if (!label) throw new BoardError(404, 'Label not found.');
+  return label;
+}
+
+// Renames a label everywhere it is used. Task history keeps the name it had at the time.
+export function updateLabel(db, labelId, input) {
+  const label = getLabelRow(db, labelId);
+  const name = cleanName(input.name, { required: true, max: 40, label: 'Label name' });
+  return db.transaction(() => {
+    const dup = db.get('SELECT id FROM label WHERE project_id = ? AND lower(name) = lower(?) AND id != ?', [label.project_id, name, label.id]);
+    if (dup) throw new BoardError(409, 'A label with that name already exists in this space.');
+    const changed = name !== label.name;
+    if (changed) db.run('UPDATE label SET name = ? WHERE id = ?', [name, label.id]);
+    return { ok: true, changed, label: { id: label.id, name, color: label.color } };
+  });
+}
+
+// Deletes a label and takes it off every task (including archived ones). The tasks stay.
+export function deleteLabel(db, labelId, actor = 'web') {
+  const label = getLabelRow(db, labelId);
+  return db.transaction(() => {
+    const now = Date.now();
+    const tasks = db.all('SELECT task_id FROM task_label WHERE label_id = ?', [label.id]);
+    for (const { task_id: taskId } of tasks) {
+      const before = db.all('SELECT l.id, l.name FROM task_label tl JOIN label l ON l.id = tl.label_id WHERE tl.task_id = ? ORDER BY l.sort_order', [taskId]);
+      const names = (rows) => rows.map((l) => l.name).join(', ');
+      addHistory(db, taskId, actor, now, 'labels', names(before), names(before.filter((l) => l.id !== label.id)));
+    }
+    db.run('DELETE FROM task_label WHERE label_id = ?', [label.id]);
+    db.run('DELETE FROM label WHERE id = ?', [label.id]);
+    return { ok: true, untagged: tasks.length };
+  });
+}
+
 function insertGroup(db, projectId, { name, description = '' }) {
   const sort = (db.get('SELECT COALESCE(MAX(sort_order), -1) AS m FROM module WHERE project_id = ?', [projectId])?.m ?? -1) + 1;
   const id = crypto.randomUUID();

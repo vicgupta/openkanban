@@ -20,7 +20,7 @@ import {
   BoardError, readBoard, createProject, createLabel, createGroup, createTask, updateTask,
   archiveTask, deleteTask, createStarterWorkspace, importProjects, createLane, updateLane,
   deleteLane, processDueReminders, updateTasksGroup,
-  archiveProject, deleteProject, updateProject,
+  archiveProject, deleteProject, updateProject, updateLabel, deleteLabel,
 } from './board.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -522,6 +522,17 @@ async function handleCreateLabel(req, res) {
   sendJson(res, 201, { label });
 }
 
+async function handleUpdateLabel(req, res) {
+  const user = requireUser(req);
+  const body = await readJsonBody(req);
+  sendJson(res, 200, withUserDb(user.id, (userDb) => updateLabel(userDb, req.params.id, body)));
+}
+
+function handleDeleteLabel(req, res) {
+  const user = requireUser(req);
+  sendJson(res, 200, withUserDb(user.id, (userDb) => deleteLabel(userDb, req.params.id, actorName(user))));
+}
+
 async function handleCreateGroup(req, res) {
   const user = requireUser(req);
   const body = await readJsonBody(req);
@@ -654,6 +665,7 @@ const TASK_ROUTE = /^\/api\/tasks\/([^/]+)(?:\/(archive|restore))?$/;
 const PROJECT_CHILD_ROUTE = /^\/api\/projects\/([^/]+)\/(tasks|labels|groups|modules|lanes)$/;
 const PROJECT_ROUTE = /^\/api\/projects\/([^/]+)(?:\/(archive|restore))?$/;
 const API_KEY_ROUTE = /^\/api\/keys\/([^/]+)$/;
+const LABEL_ROUTE = /^\/api\/labels\/([^/]+)$/;
 const LANE_ROUTE = /^\/api\/lanes\/([^/]+)$/;
 
 async function handleApi(req, res, url) {
@@ -744,6 +756,19 @@ async function handleApi(req, res, url) {
     }
     if (projectMatch[2] && method === 'POST') {
       handleArchiveProject(req, res, projectMatch[2] === 'archive');
+      return;
+    }
+  }
+
+  const labelMatch = pathname.match(LABEL_ROUTE);
+  if (labelMatch) {
+    req.params = { id: labelMatch[1] };
+    if (method === 'PATCH') {
+      await handleUpdateLabel(req, res);
+      return;
+    }
+    if (method === 'DELETE') {
+      handleDeleteLabel(req, res);
       return;
     }
   }

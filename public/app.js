@@ -1108,11 +1108,12 @@ function labelsHtml(project) {
         <span class="ml-0.5 h-2.5 w-2.5 shrink-0 rounded-full bg-[var(--lab)] ring-4 ring-[color-mix(in_srgb,var(--lab)_14%,transparent)]" aria-hidden="true"></span>
         <h2 class="min-w-0 flex-1 truncate font-display text-[15px] font-semibold tracking-[-0.012em] text-ink">${esc(label.name)}</h2>
         <span class="rounded-full bg-surface-2 px-2 py-0.5 text-[11px] font-semibold tabular-nums text-muted">${lTasks.filter((t) => !t.archivedAt).length}</span>
+        <button type="button" class="icon-btn -my-1 -mr-1 h-7 w-7" data-action="label-options" data-label-id="${esc(label.id)}" aria-label="Options for ${esc(label.name)}" title="Rename or delete">${icon('more')}</button>
       </header>
       <div class="mt-2.5 flex flex-col border-t border-row-line">${rows}</div>
     </section>`;
   }).join('');
-  return `<div class="grid gap-2.5 sm:grid-cols-2 xl:grid-cols-3">${blocks}</div>`;
+  return `<div class="grid grid-cols-1 gap-2.5 sm:grid-cols-2 xl:grid-cols-3">${blocks}</div>`;
 }
 
 function renderView() {
@@ -1343,9 +1344,6 @@ function taskFormPanelHtml(project, task) {
   const reminder = task ? (task.reminder || 'none') : 'none';
   const reminderOptions = REMINDER_OPTIONS.map(([value, label]) => `<option value="${value}"${value === reminder ? ' selected' : ''}>${label}</option>`).join('');
   const groupOptions = `<option value="">No group</option>${project.groups.map((m) => `<option value="${esc(m.id)}"${task && task.groupId === m.id ? ' selected' : ''}>${esc(m.name)}</option>`).join('')}`;
-  const labelsField = project.labels.length
-    ? labelTogglesHtml(project, labelIds, 'name="labelIds"')
-    : `<p class="text-[11.5px] text-muted">No labels yet. Create them from the Labels page.</p>`;
 
   return `
     <header class="flex h-12 shrink-0 items-center gap-2 border-b border-line bg-surface/90 px-3.5 sm:px-4">
@@ -1394,7 +1392,7 @@ function taskFormPanelHtml(project, task) {
         </div>
         <fieldset>
           <legend class="field-label">Labels</legend>
-          ${labelsField}
+          <div id="tf-labels">${formLabelsHtml(project, labelIds)}</div>
         </fieldset>
       </div>
       <div class="flex shrink-0 items-center justify-end gap-2 border-t border-line bg-surface-2 px-4 py-2.5">
@@ -1424,6 +1422,20 @@ function labelTogglesHtml(project, selectedIds, attrs) {
       <input type="checkbox" ${attrs} value="${esc(l.id)}" class="checkbox-accent h-3 w-3"${selectedIds.has(l.id) ? ' checked' : ''}>
       <span class="h-1.5 w-1.5 rounded-full bg-[var(--lab)]" data-label-color="${esc(l.color)}" style="--lab:${labelColor(l)}" aria-hidden="true"></span>${esc(l.name)}
     </label>`).join('')}</div>`;
+}
+
+function formLabelsHtml(project, selectedIds) {
+  return project.labels.length
+    ? labelTogglesHtml(project, selectedIds, 'name="labelIds"')
+    : `<p class="text-[11.5px] text-muted">No labels yet. Create them from the Labels page.</p>`;
+}
+
+// Labels can change while a task form is open; refresh only its label list so the draft survives.
+function syncFormLabels(project) {
+  const box = document.getElementById('tf-labels');
+  if (!box || !project) return;
+  const checked = new Set([...box.querySelectorAll('input:checked')].map((input) => input.value));
+  box.innerHTML = formLabelsHtml(project, checked);
 }
 
 function taskViewPanelHtml(project, task) {
@@ -1689,6 +1701,10 @@ function modalError(message) {
 function findSpace(projectId) {
   if (!state.data) return null;
   return [...state.data.projects, ...state.data.archivedProjects].find((p) => p.id === projectId) || null;
+}
+
+function findLabel(labelId) {
+  return getProject()?.labels.find((l) => l.id === labelId) || null;
 }
 
 function openSpaceModal(type, projectId) {
@@ -2028,6 +2044,36 @@ function renderModal() {
     return;
   }
   const project = getProject();
+  if (modal.type === 'label-options') {
+    const label = findLabel(modal.labelId);
+    if (!label) {
+      closeModal();
+      return;
+    }
+    modalRoot.innerHTML = `
+      <div class="fixed inset-0 z-[60] flex items-end justify-center bg-slate-950/45 p-0 backdrop-blur-[2px] sm:items-center sm:p-4" data-modal-backdrop>
+        <div class="w-full max-w-[380px] rounded-t-2xl border border-line bg-surface p-4 shadow-pop sm:rounded-2xl sm:p-5" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+          <div class="mb-3 flex items-center gap-2.5">
+            <span class="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-accent-soft text-accent">${icon('labels', 'h-4 w-4')}</span>
+            <h2 id="modal-title" class="min-w-0 flex-1 truncate font-display text-[17px] font-semibold tracking-[-0.015em] text-ink">${esc(label.name)}</h2>
+            <button type="button" class="icon-btn -mr-1" data-action="modal-cancel" aria-label="Close">${icon('close')}</button>
+          </div>
+          <p id="modal-error" class="alert-error mb-3 hidden" role="alert"></p>
+          <div class="flex flex-col gap-3">
+            <form id="modal-form" data-modal-type="rename-label" novalidate>
+              <label class="field-label" for="modal-name">Label name</label>
+              <div class="flex items-center gap-2">
+                <input id="modal-name" name="name" type="text" class="field min-w-0 flex-1" maxlength="40" value="${esc(label.name)}" autocomplete="off" required>
+                <button type="submit" id="modal-submit" class="btn btn-primary">Rename</button>
+              </div>
+            </form>
+            <div class="border-t border-line pt-3"><p class="mb-2 text-xs leading-relaxed text-muted">Deleting takes this label off every task. The tasks stay.</p>
+            <button type="button" class="btn btn-danger btn-sm w-full" data-action="label-delete" data-label-id="${esc(label.id)}">${icon('trash')}Delete label…</button></div>
+          </div>
+        </div>
+      </div>`;
+    return;
+  }
   const buttons = (submitLabel, danger = false) => `<div class="mt-4 flex justify-end gap-2">
     <button type="button" class="btn btn-ghost btn-sm" data-action="modal-cancel">Cancel</button>
     <button type="submit" id="modal-submit" class="btn btn-sm ${danger ? 'bg-red-600 text-white shadow-sm hover:bg-red-700' : 'btn-primary'}">${esc(submitLabel)}</button>
@@ -2078,6 +2124,15 @@ function renderModal() {
     modalRoot.innerHTML = wrap('Delete this task?', `
       <p class="text-xs leading-relaxed text-muted">This permanently removes <strong class="font-semibold text-ink">${esc(modal.displayId)} — ${esc(modal.title)}</strong> and its history. This can’t be undone.</p>
       <p class="mt-2 text-xs leading-relaxed text-muted">If you only want it off the board, archive it instead.</p>`, 'Delete permanently', { danger: true, iconName: 'trash' });
+  } else if (modal.type === 'delete-label') {
+    const label = findLabel(modal.labelId);
+    if (!label) {
+      closeModal();
+      return;
+    }
+    const used = project.tasks.filter((t) => t.labels.some((l) => l.id === label.id)).length;
+    modalRoot.innerHTML = wrap('Delete this label?', `
+      <p class="text-xs leading-relaxed text-muted">This permanently deletes <strong class="break-words font-semibold text-ink">${esc(label.name)}</strong>${used ? ` and takes it off ${used} ${plural(used, 'task')} (including archived ones). The tasks stay.` : '. No tasks use it.'} This can’t be undone.</p>`, 'Delete label', { danger: true, iconName: 'trash' });
   } else if (modal.type === 'delete-space') {
     const space = findSpace(modal.projectId);
     if (!space) {
@@ -2108,7 +2163,7 @@ async function handleModalSubmit(event) {
 
   if (submit) {
     submit.disabled = true;
-    submit.textContent = type.startsWith('delete-') ? 'Deleting…' : type === 'rename-space' ? 'Saving…' : 'Creating…';
+    submit.textContent = type.startsWith('delete-') ? 'Deleting…' : type.startsWith('rename-') ? 'Saving…' : 'Creating…';
   }
 
   try {
@@ -2167,6 +2222,18 @@ async function handleModalSubmit(event) {
       closeModal();
       await refreshBoard({ silent: true });
       if (res.changed) showToast(`Space renamed to “${res.project.name}”`);
+    } else if (type === 'rename-label') {
+      const name = String(fd.get('name') || '').trim();
+      if (!name) throw new Error('Enter a name for the label.');
+      const res = await authedApi(`/api/labels/${state.modal.labelId}`, { method: 'PATCH', body: { name } });
+      closeModal();
+      await refreshBoard({ silent: true });
+      if (res.changed) showToast(`Label renamed to “${res.label.name}”`);
+    } else if (type === 'delete-label') {
+      await authedApi(`/api/labels/${state.modal.labelId}`, { method: 'DELETE' });
+      closeModal();
+      await refreshBoard({ silent: true });
+      showToast('Label deleted');
     } else if (type === 'delete-space') {
       const space = findSpace(state.modal.projectId);
       if (!space) throw new Error('This space no longer exists.');
@@ -2623,6 +2690,7 @@ function reconcileBoard(board) {
   const next = JSON.stringify([board.projects, board.archivedProjects]);
   if (prev === next) return false;
 
+  const labelsBefore = JSON.stringify(getProject()?.labels);
   state.data = board;
   const projects = board.projects;
 
@@ -2671,6 +2739,7 @@ function reconcileBoard(board) {
   }
 
   renderAll();
+  if (JSON.stringify(project?.labels) !== labelsBefore) syncFormLabels(project);
   syncPanelClasses();
   syncUrl();
   return true;
@@ -2934,6 +3003,12 @@ document.addEventListener('click', (e) => {
       break;
     case 'space-delete':
       openSpaceModal('delete-space', el.dataset.projectId);
+      break;
+    case 'label-options':
+      openModal({ type: 'label-options', labelId: el.dataset.labelId });
+      break;
+    case 'label-delete':
+      openModal({ type: 'delete-label', labelId: el.dataset.labelId });
       break;
     case 'new-label':
       openModal({ type: 'new-label' });
